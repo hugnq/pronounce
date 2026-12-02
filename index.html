@@ -1,34 +1,56 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#1e3a8a">
-  <title>SpeakClear AI — Offline English Pronunciation Coach</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <title>SpeakClear AI — Offline English Pronunciation Studio</title>
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("speakclear_settings_v1");
+        var prefs = raw ? JSON.parse(raw) : {};
+        var mode = prefs.theme || "system";
+        var isDark =
+          mode === "dark" ||
+          (mode === "system" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = isDark ? "dark" : "light";
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
   <div id="protocol-warning" class="protocol-warning" role="alert" hidden>
     <strong>Server Required:</strong> You opened this file via <code>file://</code>. Speech AI Web Workers,
     microphone capture, IPA dictionary loading, and offline caching require serving over
-    <code>http://localhost</code>. Please open the local HTTP server URL.
+    <code>http://localhost</code> or HTTPS.
   </div>
 
   <header class="app-header">
     <div class="container header-inner">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">SC</div>
-        <div>
-          <h1 class="app-title">SpeakClear AI</h1>
-          <p class="app-subtitle">100% Client-Side &amp; Offline English Pronunciation Practice</p>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <h1 class="app-title">SpeakClear AI</h1>
+            <span class="brand-badge">Studio</span>
+          </div>
+          <p class="app-subtitle">100% Client-Side &amp; Offline English Pronunciation Coach</p>
         </div>
       </div>
 
       <div class="header-status-group">
-        <div id="model-status-panel" class="status-pill status-loading" role="status" aria-live="polite">
+        <div id="model-status-panel" class="status-pill status-loading" role="status" aria-live="polite" title="Speech recognition engine status">
           <div class="status-pill-top">
             <span id="model-status-dot" class="status-dot dot-loading" aria-hidden="true"></span>
-            <span id="model-status-text">Initializing Whisper AI...</span>
+            <span id="model-status-text">Initializing AI...</span>
             <button id="retry-model-btn" class="btn-inline-retry" type="button" hidden>Retry</button>
           </div>
           <div id="model-progress-track" class="progress-track" aria-hidden="true">
@@ -36,16 +58,37 @@
           </div>
         </div>
 
-        <span id="ipa-dict-badge" class="status-pill status-neutral">
+        <span id="ipa-dict-badge" class="status-pill status-neutral" title="General American IPA pronunciation dictionary">
           IPA Dict: Loading...
         </span>
 
+        <button
+          id="header-noise-btn"
+          class="btn btn-chip is-active"
+          type="button"
+          aria-pressed="true"
+          title="AI Noise Filter: Turn off in a quiet room for maximum ending-sound sensitivity"
+        >
+          <span class="chip-dot" aria-hidden="true"></span>
+          <span>AI Noise Filter: On</span>
+        </button>
+
         <div class="header-actions">
-          <button id="load-sample-btn" class="btn btn-secondary" type="button">
-            Load Sample Passage
+          <button
+            id="settings-btn"
+            class="btn btn-icon"
+            type="button"
+            aria-label="Open Studio Settings"
+            title="Studio Settings"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
           </button>
-          <button id="reset-session-btn" class="btn btn-ghost" type="button" title="Wipe saved passage, scores, and recordings">
-            Reset Session
+
+          <button id="reset-session-btn" class="btn btn-ghost btn-sm" type="button" title="Clear saved scores and reset passage">
+            Reset
           </button>
         </div>
       </div>
@@ -58,72 +101,165 @@
       <button id="status-banner-close" class="banner-close" type="button" aria-label="Dismiss message">&times;</button>
     </div>
 
-    <section class="panel passage-panel" aria-labelledby="passage-heading">
-      <div class="panel-header">
-        <h2 id="passage-heading" class="panel-title">Practice Passage</h2>
-        <span class="panel-hint">Paste any English text, analyze into sentences, then record or click any word.</span>
-      </div>
+    <div class="studio-bento-grid">
+      <section class="panel passage-panel" aria-labelledby="passage-heading">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <h2 id="passage-heading" class="panel-title">Practice Passage</h2>
+            <span id="passage-dirty-badge" class="dirty-badge" hidden>Unsaved edits</span>
+          </div>
 
-      <label for="passage-input" class="sr-only">English text passage to practice</label>
-      <textarea
-        id="passage-input"
-        class="passage-textarea"
-        rows="4"
-        placeholder="Enter or paste an English paragraph to practice pronunciation..."
-      ></textarea>
-
-      <div class="passage-actions">
-        <button id="analyze-btn" class="btn btn-primary" type="button">
-          Analyze / Split Sentences
-        </button>
-        <button id="clear-btn" class="btn btn-secondary" type="button">
-          Clear / Reset
-        </button>
-      </div>
-    </section>
-
-    <section class="panel control-bar" aria-label="Full Passage Controls">
-      <div class="control-bar-left">
-        <button id="record-full-btn" class="btn btn-record" type="button" disabled>
-          <span class="rec-indicator" aria-hidden="true"></span>
-          <span id="record-full-label">Record Full Passage</span>
-        </button>
-
-        <div class="meter-group" aria-label="Recording level and duration">
-          <span id="full-timer" class="timer-readout">00:00</span>
-          <canvas id="full-meter" class="level-meter" width="120" height="26" aria-hidden="true"></canvas>
+          <div class="library-picker">
+            <label for="passage-library-select" class="sr-only">Choose a curated practice passage</label>
+            <select id="passage-library-select" class="library-select" aria-label="Practice Library">
+            </select>
+          </div>
         </div>
 
-        <button id="play-full-btn" class="btn btn-secondary" type="button" disabled>
-          Play My Recording
-        </button>
-        <button id="rerecord-full-btn" class="btn btn-secondary" type="button" disabled>
-          Re-record
-        </button>
-      </div>
+        <label for="passage-input" class="sr-only">English text passage to practice</label>
+        <textarea
+          id="passage-input"
+          class="passage-textarea"
+          rows="4"
+          placeholder="Enter or paste any English text to practice pronunciation..."
+        ></textarea>
 
-      <div class="control-bar-right">
-        <div class="accuracy-summary">
-          <span class="accuracy-label">Passage Accuracy</span>
-          <span id="overall-accuracy-badge" class="accuracy-badge badge-neutral">--%</span>
+        <div class="passage-actions">
+          <button id="analyze-btn" class="btn btn-primary" type="button">
+            Analyze / Split Sentences
+          </button>
+          <button id="clear-btn" class="btn btn-secondary" type="button">
+            Clear
+          </button>
+          <span class="panel-hint">Click any word for phonetic tips or open Sentence Focus Studio.</span>
+        </div>
+      </section>
+
+      <section class="panel analytics-panel" aria-label="Full Passage Recording and Fluency Analytics">
+        <div class="analytics-top">
+          <div class="gauge-card">
+            <div class="accuracy-gauge-wrap">
+              <svg id="accuracy-gauge-svg" class="accuracy-gauge-svg" viewBox="0 0 120 120" aria-hidden="true">
+                <circle class="gauge-track" cx="60" cy="60" r="50"></circle>
+                <circle id="accuracy-ring-progress" class="gauge-progress" cx="60" cy="60" r="50"></circle>
+              </svg>
+              <div class="gauge-center">
+                <span id="overall-accuracy-badge" class="gauge-value">--%</span>
+                <span class="gauge-caption">Accuracy</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="fluency-metrics">
+            <div class="metric-tile">
+              <span class="metric-label">Speaking Pace</span>
+              <div class="metric-value-row">
+                <span id="wpm-badge" class="metric-value">-- WPM</span>
+                <span id="wpm-pace-tag" class="pace-tag pace-neutral">Ready</span>
+              </div>
+            </div>
+
+            <div class="metric-tile">
+              <span class="metric-label">Fluency Pauses (&ge;1.5s)</span>
+              <span id="pauses-badge" class="metric-value">--</span>
+            </div>
+
+            <div class="metric-tile metric-tile-wide">
+              <div class="breakdown-head">
+                <span class="metric-label">Word Breakdown</span>
+                <div class="breakdown-counts">
+                  <span class="bd-item bd-good"><i aria-hidden="true"></i><span id="breakdown-good-count">0</span> Good</span>
+                  <span class="bd-item bd-minor"><i aria-hidden="true"></i><span id="breakdown-minor-count">0</span> Minor</span>
+                  <span class="bd-item bd-major"><i aria-hidden="true"></i><span id="breakdown-major-count">0</span> Major</span>
+                </div>
+              </div>
+              <div class="breakdown-bar" aria-hidden="true">
+                <div id="breakdown-bar-good" class="bd-seg bd-seg-good" style="width: 0%"></div>
+                <div id="breakdown-bar-minor" class="bd-seg bd-seg-minor" style="width: 0%"></div>
+                <div id="breakdown-bar-major" class="bd-seg bd-seg-major" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <ul class="legend" aria-label="Score color legend">
-          <li class="legend-item"><span class="legend-swatch swatch-correct"></span>Green &ge; 85%: Good</li>
-          <li class="legend-item"><span class="legend-swatch swatch-minor"></span>Yellow 50&ndash;84%: Minor Error</li>
-          <li class="legend-item"><span class="legend-swatch swatch-major"></span>Red &lt; 50%: Major Error</li>
-        </ul>
-      </div>
-    </section>
+        <div class="control-bar-actions">
+          <div class="control-primary-row">
+            <button id="record-full-btn" class="btn btn-record" type="button" disabled>
+              <span class="rec-indicator" aria-hidden="true"></span>
+              <span id="record-full-label">Record Full Passage</span>
+            </button>
+
+            <div class="meter-group" aria-label="Recording level and duration">
+              <span id="full-timer" class="timer-readout">00:00</span>
+              <canvas id="full-meter" class="level-meter" width="144" height="28" aria-hidden="true"></canvas>
+            </div>
+          </div>
+
+          <div class="control-secondary-row">
+            <button id="play-full-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              Play Mine
+            </button>
+            <button id="rerecord-full-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              Re-record
+            </button>
+            <button
+              id="control-noise-toggle"
+              class="btn btn-ghost btn-sm"
+              type="button"
+              aria-pressed="true"
+              title="Turn off in a quiet room for maximum ending-sound sensitivity"
+            >
+              Filter: On
+            </button>
+            <button id="drill-weak-btn" class="btn btn-drill btn-sm" type="button" hidden>
+              Drill Weak Words
+            </button>
+            <button id="share-card-btn" class="btn btn-secondary btn-sm" type="button" disabled>
+              Share Score Card
+            </button>
+          </div>
+
+          <ul class="legend" aria-label="Score color legend">
+            <li class="legend-item"><span class="legend-swatch swatch-correct"></span>&ge;85% Good</li>
+            <li class="legend-item"><span class="legend-swatch swatch-minor"></span>50&ndash;84% Minor</li>
+            <li class="legend-item"><span class="legend-swatch swatch-major"></span>&lt;50% Major</li>
+          </ul>
+        </div>
+      </section>
+    </div>
 
     <section class="sentences-section" aria-labelledby="sentences-heading">
       <div class="section-header-row">
-        <h2 id="sentences-heading" class="section-title">Sentence Breakdown</h2>
-        <span class="section-tip">Click any word for IPA breakdown &amp; slow/normal audio coaching</span>
+        <div>
+          <h2 id="sentences-heading" class="section-title">Sentence Breakdown</h2>
+          <span class="section-tip">Hover any word for instant phonetic insight, click for Word Studio, or open Sentence Focus Studio</span>
+        </div>
+        <button id="inline-ipa-quick-toggle" class="btn btn-ghost btn-sm" type="button" aria-pressed="false">
+          Inline IPA: Off
+        </button>
       </div>
       <div id="sentences-container" class="sentences-list"></div>
     </section>
   </main>
+
+  <div id="mobile-dock" class="mobile-dock" aria-label="Quick recording bar">
+    <button id="mobile-record-btn" class="btn btn-record btn-sm" type="button" disabled>
+      <span class="rec-indicator" aria-hidden="true"></span>
+      <span id="mobile-record-label">Record</span>
+    </button>
+    <canvas id="mobile-meter" class="mobile-meter" width="120" height="24" aria-hidden="true"></canvas>
+    <span id="mobile-accuracy-badge" class="accuracy-badge badge-neutral">--%</span>
+  </div>
+
+  <div id="word-popover" class="word-popover" role="tooltip" hidden>
+    <div class="popover-head">
+      <strong id="popover-word" class="popover-word">word</strong>
+      <code id="popover-ipa" class="popover-ipa">/wɝd/</code>
+      <span id="popover-score" class="accuracy-badge badge-neutral">--%</span>
+    </div>
+    <div id="popover-heard" class="popover-heard"></div>
+    <p id="popover-tip" class="popover-tip"></p>
+  </div>
 
   <div
     id="word-modal"
@@ -134,149 +270,364 @@
     hidden
   >
     <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <p class="modal-eyebrow">Word Practice Studio</p>
-          <div class="modal-target-row">
-            <h2 id="modal-word" class="modal-target-word">word</h2>
-            <span id="modal-target-ipa" class="ipa-chip">/wɝd/</span>
+      <div id="drill-bar" class="drill-bar" hidden>
+        <div class="drill-bar-top">
+          <div class="drill-title-group">
+            <span class="drill-badge">Weak Words Drill</span>
+            <span id="drill-progress-text" class="drill-progress-text">Word 1 of 1</span>
+          </div>
+          <div class="drill-actions">
+            <span id="drill-mastered-pill" class="drill-mastered-pill" hidden>&#10003; Mastered!</span>
+            <button id="drill-skip-btn" class="btn btn-ghost btn-sm" type="button">Skip</button>
+            <button id="drill-next-btn" class="btn btn-primary btn-sm" type="button">Next &rarr;</button>
           </div>
         </div>
-        <button id="modal-close-x" class="modal-x-btn" type="button" aria-label="Close word modal">&times;</button>
-      </div>
-
-      <div id="modal-feedback-box" class="modal-feedback-box feedback-neutral">
-        <div class="feedback-top-row">
-          <span id="modal-status-badge" class="accuracy-badge badge-neutral">Ready</span>
-          <span id="modal-score" class="modal-score-value">--%</span>
-          <div class="modal-stats">
-            <span id="modal-attempts">Attempts: 0</span>
-            <span id="modal-best-score">Best Score: --%</span>
-          </div>
-        </div>
-
-        <div class="phonetic-compare">
-          <div class="compare-col">
-            <span class="compare-label">Target IPA</span>
-            <code id="modal-compare-target-ipa" class="compare-ipa">/wɝd/</code>
-          </div>
-          <div class="compare-col">
-            <span class="compare-label">You said: <strong id="modal-heard">&mdash;</strong></span>
-            <code id="modal-heard-ipa" class="compare-ipa">&mdash;</code>
-          </div>
+        <div class="drill-track" aria-hidden="true">
+          <div id="drill-progress-fill" class="drill-progress-fill" style="width: 0%"></div>
         </div>
       </div>
 
-      <div class="modal-section">
-        <span class="modal-section-label">Native Reference Audio</span>
-        <div class="modal-btn-row">
-          <button id="modal-listen-normal-btn" class="btn btn-secondary" type="button">
-            Listen (Normal 1.0x)
-          </button>
-          <button id="modal-listen-slow-btn" class="btn btn-secondary" type="button">
-            Listen Slow (0.7x)
-          </button>
-        </div>
+      <div id="drill-complete-panel" class="drill-complete-panel" hidden>
+        <div class="drill-complete-icon" aria-hidden="true">&#10003;</div>
+        <h3 class="drill-complete-title">Weak Words Drill Complete!</h3>
+        <p id="drill-complete-summary" class="drill-complete-summary"></p>
+        <button id="drill-done-btn" class="btn btn-primary" type="button">Back to Passage</button>
       </div>
 
-      <div class="modal-section">
-        <span class="modal-section-label">Your Practice Attempt</span>
-        <div class="modal-record-row">
-          <button id="modal-record-btn" class="btn btn-record" type="button" disabled>
-            <span class="rec-indicator" aria-hidden="true"></span>
-            <span id="modal-record-label">Record Word</span>
-          </button>
+      <div id="modal-studio-body" class="modal-studio-body">
+        <div class="modal-header">
+          <div>
+            <p class="modal-eyebrow">Word Practice Studio</p>
+            <div class="modal-target-row">
+              <h2 id="modal-word" class="modal-target-word">word</h2>
+              <span id="modal-target-ipa" class="ipa-chip">/wɝd/</span>
+            </div>
+          </div>
+          <button id="modal-close-x" class="modal-x-btn" type="button" aria-label="Close word modal">&times;</button>
+        </div>
 
-          <div class="meter-group">
-            <span id="modal-timer" class="timer-readout">00:00</span>
-            <canvas id="modal-meter" class="level-meter" width="120" height="26" aria-hidden="true"></canvas>
+        <div id="modal-feedback-box" class="modal-feedback-box feedback-neutral">
+          <div class="feedback-top-row">
+            <span id="modal-status-badge" class="accuracy-badge badge-neutral">Ready</span>
+            <span id="modal-score" class="modal-score-value">--%</span>
+            <div class="modal-stats">
+              <span id="modal-attempts">Attempts: 0</span>
+              <span id="modal-best-score">Best: --%</span>
+            </div>
           </div>
 
-          <button id="modal-play-btn" class="btn btn-secondary" type="button" disabled>
-            Play My Attempt
+          <div class="phonetic-compare">
+            <div class="compare-col">
+              <span class="compare-label">Target IPA</span>
+              <code id="modal-compare-target-ipa" class="compare-ipa">/wɝd/</code>
+            </div>
+            <div class="compare-col">
+              <span class="compare-label">You said: <strong id="modal-heard">&mdash;</strong></span>
+              <code id="modal-heard-ipa" class="compare-ipa">&mdash;</code>
+            </div>
+          </div>
+
+          <div id="modal-coaching-box" class="coaching-box">
+            <span id="modal-coaching-title" class="coaching-title">Pronunciation Tip</span>
+            <p id="modal-coaching-tip" class="coaching-tip">Listen to the native pronunciation first, then record your attempt.</p>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <span class="modal-section-label">Native Reference Audio</span>
+          <div class="modal-btn-row">
+            <button id="modal-listen-normal-btn" class="btn btn-secondary" type="button">
+              Listen (1.0x)
+            </button>
+            <button id="modal-listen-slow-btn" class="btn btn-secondary" type="button">
+              Listen Slow (0.7x)
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-section">
+          <span class="modal-section-label">Your Practice Attempt</span>
+          <div class="modal-record-row">
+            <button id="modal-record-btn" class="btn btn-record" type="button" disabled>
+              <span class="rec-indicator" aria-hidden="true"></span>
+              <span id="modal-record-label">Record Word</span>
+            </button>
+
+            <div class="meter-group">
+              <span id="modal-timer" class="timer-readout">00:00</span>
+              <canvas id="modal-meter" class="level-meter" width="128" height="28" aria-hidden="true"></canvas>
+            </div>
+
+            <button id="modal-play-btn" class="btn btn-secondary" type="button" disabled>
+              Play Mine
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <span class="shortcut-hint">Shortcuts: <kbd>Space</kbd> Record/Stop &middot; <kbd>Esc</kbd> Done</span>
+          <button id="modal-close-btn" class="btn btn-primary" type="button">
+            Done / Close
           </button>
         </div>
-      </div>
-
-      <div class="modal-footer">
-        <span class="shortcut-hint">Shortcuts: <kbd>Space</kbd> Record/Stop &middot; <kbd>Esc</kbd> Done</span>
-        <button id="modal-close-btn" class="btn btn-primary" type="button">
-          Done / Close
-        </button>
       </div>
     </div>
   </div>
 
   <div
-    id="teleprompter-overlay"
-    class="teleprompter-overlay"
+    id="focus-studio-overlay"
+    class="focus-studio-overlay"
     role="dialog"
     aria-modal="true"
-    aria-labelledby="teleprompter-status-label"
+    aria-labelledby="fs-status-label"
     hidden
   >
-    <div id="teleprompter-card" class="teleprompter-card theme-dark">
-      <header class="teleprompter-header">
-        <div class="teleprompter-status-group">
-          <span id="teleprompter-rec-dot" class="teleprompter-rec-dot is-recording" aria-hidden="true"></span>
-          <span id="teleprompter-status-label" class="teleprompter-status-label">Recording Full Passage</span>
-          <span id="teleprompter-timer" class="teleprompter-timer">00:00</span>
+    <div id="focus-studio-card" class="focus-studio-card theme-dark">
+      <header class="fs-header">
+        <div class="fs-status-group">
+          <span id="fs-rec-dot" class="fs-rec-dot is-paused" aria-hidden="true"></span>
+          <span id="fs-mode-badge" class="fs-mode-badge">Focus Studio</span>
+          <span id="fs-status-label" class="fs-status-label">Ready</span>
+          <span id="fs-timer" class="fs-timer">00:00</span>
+
+          <div id="fs-sentence-nav" class="fs-sentence-nav" hidden>
+            <button id="fs-prev-btn" class="tp-tool-btn" type="button" aria-label="Previous sentence">&larr;</button>
+            <span id="fs-sentence-counter" class="fs-sentence-counter">1 / 1</span>
+            <button id="fs-next-btn" class="tp-tool-btn" type="button" aria-label="Next sentence">&rarr;</button>
+          </div>
         </div>
 
-        <div class="teleprompter-tools">
+        <div class="fs-tools">
           <div class="teleprompter-font-group" role="group" aria-label="Reading text size">
-            <button id="teleprompter-font-dec" class="tp-tool-btn" type="button" title="Decrease font size">A-</button>
-            <span id="teleprompter-font-readout" class="tp-font-readout" aria-live="polite">30px</span>
-            <button id="teleprompter-font-inc" class="tp-tool-btn" type="button" title="Increase font size">A+</button>
-            <button id="teleprompter-font-reset" class="tp-tool-btn" type="button" title="Reset font size">Reset</button>
+            <button id="fs-font-dec" class="tp-tool-btn" type="button" title="Decrease font size">A-</button>
+            <span id="fs-font-readout" class="tp-font-readout" aria-live="polite">32px</span>
+            <button id="fs-font-inc" class="tp-tool-btn" type="button" title="Increase font size">A+</button>
+            <button id="fs-font-reset" class="tp-tool-btn" type="button" title="Reset font size">Reset</button>
           </div>
 
-          <button id="teleprompter-theme-btn" class="tp-tool-btn tp-theme-btn" type="button" aria-pressed="false">
+          <button id="fs-ipa-btn" class="tp-tool-btn" type="button" aria-pressed="false">
+            Show IPA
+          </button>
+
+          <button
+            id="fs-noise-btn"
+            class="tp-tool-btn"
+            type="button"
+            aria-pressed="true"
+            title="Turn off in a quiet room for maximum ending-sound sensitivity"
+          >
+            AI Filter: On
+          </button>
+
+          <button id="fs-theme-btn" class="tp-tool-btn" type="button" aria-pressed="false">
             Light Paper
           </button>
 
-          <button id="teleprompter-header-cancel" class="tp-tool-btn tp-close-btn" type="button">
-            Cancel (Esc)
+          <button id="fs-header-close" class="tp-tool-btn tp-close-btn" type="button">
+            Close (Esc)
           </button>
         </div>
       </header>
 
-      <div id="teleprompter-reading-stage" class="teleprompter-reading-stage" tabindex="-1">
-        <div id="teleprompter-sentences" class="teleprompter-sentences"></div>
+      <div id="fs-reading-stage" class="fs-reading-stage" tabindex="-1">
+        <div id="fs-full-sentences" class="fs-full-sentences" hidden></div>
+
+        <div id="fs-sentence-stage" class="fs-sentence-stage" hidden>
+          <div id="fs-sentence-metrics" class="fs-sentence-metrics">
+            <span id="fs-sentence-accuracy" class="accuracy-badge badge-neutral">Ready</span>
+            <span id="fs-sentence-wpm" class="fs-metric-pill" hidden>-- WPM</span>
+            <span id="fs-sentence-tip" class="fs-stage-hint">Click any word after evaluating for inline coaching</span>
+          </div>
+
+          <div id="fs-shadow-banner" class="fs-shadow-banner" hidden>
+            <span id="fs-shadow-text" class="fs-shadow-text">Listen carefully...</span>
+          </div>
+
+          <div id="fs-sentence-words" class="fs-sentence-words"></div>
+
+          <div id="fs-word-drawer" class="fs-word-drawer" hidden>
+            <div class="fs-drawer-head">
+              <div class="fs-drawer-title">
+                <strong id="fs-drawer-word" class="fs-drawer-word">word</strong>
+                <code id="fs-drawer-ipa" class="fs-drawer-ipa">/wɝd/</code>
+                <span id="fs-drawer-score" class="accuracy-badge badge-neutral">--%</span>
+              </div>
+              <button id="fs-drawer-close-btn" class="tp-tool-btn" type="button" aria-label="Close word drawer">&times;</button>
+            </div>
+
+            <div class="fs-drawer-compare">
+              <span>You said: <strong id="fs-drawer-heard">&mdash;</strong></span>
+              <code id="fs-drawer-heard-ipa" class="fs-drawer-heard-ipa">&mdash;</code>
+            </div>
+
+            <div class="fs-drawer-coaching">
+              <span id="fs-drawer-tip-title" class="fs-drawer-tip-title">Coaching Tip</span>
+              <p id="fs-drawer-tip" class="fs-drawer-tip"></p>
+            </div>
+
+            <div class="fs-drawer-actions">
+              <button id="fs-drawer-listen-btn" class="tp-tool-btn" type="button">Listen 1.0x</button>
+              <button id="fs-drawer-slow-btn" class="tp-tool-btn" type="button">Listen 0.7x</button>
+              <button id="fs-drawer-record-btn" class="btn btn-record btn-sm" type="button">
+                <span class="rec-indicator" aria-hidden="true"></span>
+                <span id="fs-drawer-record-label">Record This Word</span>
+              </button>
+              <button id="fs-drawer-play-btn" class="tp-tool-btn" type="button" disabled>Play Mine</button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <footer class="teleprompter-footer">
-        <div id="teleprompter-alert" class="teleprompter-alert" role="alert" hidden>
-          <span id="teleprompter-alert-text"></span>
+      <footer class="fs-footer">
+        <div id="fs-alert" class="fs-alert" role="alert" hidden>
+          <span id="fs-alert-text"></span>
         </div>
 
-        <div class="teleprompter-dock">
-          <div class="teleprompter-meter-wrap" aria-label="Live microphone level">
-            <canvas id="teleprompter-meter" class="teleprompter-meter" width="520" height="32" aria-hidden="true"></canvas>
-            <div id="teleprompter-processing" class="teleprompter-processing" hidden>
+        <div class="fs-dock">
+          <div class="fs-meter-wrap" aria-label="Live microphone frequency waveform">
+            <canvas id="fs-waveform" class="fs-waveform" width="560" height="40" aria-hidden="true"></canvas>
+            <div id="fs-processing" class="fs-processing" hidden>
               <span class="tp-spinner" aria-hidden="true"></span>
-              <span>Analyzing your pronunciation...</span>
+              <span id="fs-processing-text">Analyzing your pronunciation...</span>
             </div>
           </div>
 
-          <div class="teleprompter-actions">
-            <button id="teleprompter-stop-btn" class="btn tp-btn-stop" type="button">
+          <div id="fs-full-actions" class="fs-actions" hidden>
+            <button id="fs-full-stop-btn" class="btn tp-btn-stop" type="button">
               <span class="rec-indicator" aria-hidden="true"></span>
-              <span id="teleprompter-stop-label">Stop &amp; Evaluate (Space)</span>
+              <span id="fs-full-stop-label">Stop &amp; Evaluate (Space)</span>
             </button>
-            <button id="teleprompter-restart-btn" class="btn tp-btn-secondary" type="button">
+            <button id="fs-full-restart-btn" class="btn tp-btn-secondary" type="button">
               Restart Recording
             </button>
-            <button id="teleprompter-cancel-btn" class="btn tp-btn-ghost" type="button">
+            <button id="fs-full-cancel-btn" class="btn tp-btn-ghost" type="button">
               Cancel
+            </button>
+          </div>
+
+          <div id="fs-sentence-actions" class="fs-actions" hidden>
+            <button id="fs-listen-normal-btn" class="btn tp-btn-secondary" type="button">
+              Listen (1.0x)
+            </button>
+            <button id="fs-listen-slow-btn" class="btn tp-btn-secondary" type="button">
+              Slow (0.75x)
+            </button>
+            <button id="fs-shadow-btn" class="btn tp-btn-shadow" type="button">
+              Auto-Shadow
+            </button>
+            <button id="fs-sentence-record-btn" class="btn btn-record" type="button">
+              <span class="rec-indicator" aria-hidden="true"></span>
+              <span id="fs-sentence-record-label">Record (Space)</span>
+            </button>
+            <button id="fs-sentence-play-btn" class="btn tp-btn-secondary" type="button" disabled>
+              Play Mine
+            </button>
+            <button id="fs-next-sentence-btn" class="btn btn-primary" type="button">
+              Next Sentence &rarr;
             </button>
           </div>
         </div>
 
-        <div class="teleprompter-hints">
-          <span>Shortcuts: <kbd>Space</kbd> / <kbd>Enter</kbd> Stop &amp; Evaluate &middot; <kbd>&uarr;</kbd> <kbd>&darr;</kbd> or click sentence to guide reading &middot; <kbd>Esc</kbd> Cancel</span>
-        </div>
+        <div id="fs-hints" class="fs-hints"></div>
       </footer>
+    </div>
+  </div>
+
+  <div id="settings-drawer" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+    <div id="settings-backdrop" class="settings-backdrop"></div>
+    <aside class="settings-panel">
+      <div class="settings-header">
+        <h2 id="settings-title" class="settings-title">Studio Settings</h2>
+        <button id="settings-close-btn" class="modal-x-btn" type="button" aria-label="Close settings">&times;</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="setting-row">
+          <label for="setting-theme" class="setting-label">Appearance Theme</label>
+          <select id="setting-theme" class="setting-control">
+            <option value="system">System Default</option>
+            <option value="light">Light Studio</option>
+            <option value="dark">Dark Obsidian</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-stack">
+            <label for="setting-noise-filter" class="setting-label">AI Noise Filter (RNNoise)</label>
+            <span class="setting-help">Turn off in a quiet room for maximum ending-sound sensitivity (/s/, /t/, /&theta;/).</span>
+          </div>
+          <label class="switch">
+            <input id="setting-noise-filter" type="checkbox" checked>
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-stack">
+            <label for="setting-model-engine" class="setting-label">Speech Recognition Engine</label>
+            <span class="setting-help">Active runtime: <strong id="setting-backend-badge">Initializing...</strong></span>
+          </div>
+          <select id="setting-model-engine" class="setting-control">
+            <option value="tiny">Fast — Whisper Tiny (~40 MB)</option>
+            <option value="base">Strict — Whisper Base (~75 MB)</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <label for="setting-tts-voice" class="setting-label">Native English Voice</label>
+          <select id="setting-tts-voice" class="setting-control">
+            <option value="">Automatic Best English Voice</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-stack">
+            <label for="setting-tts-speed" class="setting-label">Default Reference Speed</label>
+            <span class="setting-help">Used for standard Listen Native playback</span>
+          </div>
+          <div class="range-wrap">
+            <input id="setting-tts-speed" type="range" min="0.7" max="1.1" step="0.05" value="1.0">
+            <span id="setting-tts-speed-val" class="range-readout">1.00x</span>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-stack">
+            <label for="setting-inline-ipa" class="setting-label">Inline IPA on Sentence Cards</label>
+            <span class="setting-help">Displays phonetic transcription beneath words</span>
+          </div>
+          <label class="switch">
+            <input id="setting-inline-ipa" type="checkbox">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <div id="share-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="share-modal-title" hidden>
+    <div class="modal-card share-modal-card">
+      <div class="modal-header">
+        <div>
+          <p class="modal-eyebrow">Share Achievement</p>
+          <h2 id="share-modal-title" class="share-title">Pronunciation Score Card</h2>
+        </div>
+        <button id="share-close-x" class="modal-x-btn" type="button" aria-label="Close share modal">&times;</button>
+      </div>
+
+      <div class="share-preview-wrap">
+        <canvas id="share-canvas" class="share-canvas" width="1200" height="630"></canvas>
+      </div>
+
+      <div id="share-feedback-text" class="share-feedback-text" aria-live="polite"></div>
+
+      <div class="modal-footer">
+        <div class="share-btn-group">
+          <button id="share-download-btn" class="btn btn-primary" type="button">Download PNG</button>
+          <button id="share-copy-btn" class="btn btn-secondary" type="button">Copy Image</button>
+        </div>
+        <button id="share-close-btn" class="btn btn-ghost" type="button">Close</button>
+      </div>
     </div>
   </div>
 

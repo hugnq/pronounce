@@ -1,5 +1,6 @@
-const APP_CACHE = "speakclear-app-v3";
-const CDN_CACHE = "speakclear-ai-v1";
+const APP_CACHE = "speakclear-app-v6";
+const DICT_CACHE = "speakclear-dict-misc-v1";
+const CDN_CACHE = "speakclear-cdn-v2";
 
 const LOCAL_PRECACHE = [
   "./",
@@ -8,8 +9,7 @@ const LOCAL_PRECACHE = [
   "./app.js",
   "./audio-processor.js",
   "./whisper-worker.js",
-  "./scoring-engine.js",
-  "./ipa-dict.json"
+  "./scoring-engine.js"
 ];
 
 self.addEventListener("install", (event) => {
@@ -28,7 +28,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = new Set([APP_CACHE, CDN_CACHE]);
+  const keep = new Set([APP_CACHE, DICT_CACHE, CDN_CACHE]);
   event.waitUntil(
     caches
       .keys()
@@ -46,10 +46,9 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-function isExternalModelOrCdn(url) {
+function isModelHostOrWeight(url) {
   const host = url.hostname.toLowerCase();
   if (
-    host === "cdn.jsdelivr.net" ||
     host === "huggingface.co" ||
     host.endsWith(".huggingface.co") ||
     host === "hf.co" ||
@@ -57,51 +56,130 @@ function isExternalModelOrCdn(url) {
   ) {
     return true;
   }
-  if (url.origin !== self.location.origin) {
-    return /\.(onnx|wasm|json|mjs|js|bin|txt)(\?.*)?$/i.test(url.pathname);
-  }
-  return false;
+  return /\.(onnx|onnx_data|bin|safetensors)(\?.*)?$/i.test(url.pathname);
 }
 
-async function networkFirst(request) {
-  const cache = await caches.open(APP_CACHE);
-  try {
-    const response = await fetch(request);
-    if (response && response.ok) {
-      cache.put(request, response.clone());
-    }
+function isCacheableCdnAsset(url) {
+  const host = url.hostname.toLowerCase();
+  if (host !== "cdn.jsdelivr.net") {
+    return false;
+  }
+  if (isModelHostOrWeight(url)) {
+    return false;
+  }
+  return (
+    /\.(js|mjs|wasm)(\?.*)?$/i.test(url.pathname) ||
+    url.pathname.endsWith("/+esm")
+  );
+}
+
+function isIpaDictionaryRequest(url) {
+  return url.origin === self.location.origin && url.pathname.endsWith("/dict/_misc.json");
+}
+
+function isHtmlRequest(request, url) {
+  if (request.mode === "navigate") {
+    return true;
+  }
+  const accept = request.headers.get("accept") || "";
+  if (accept.includes("text/html")) {
+    return true;
+  }
+  const scopeUrl = new URL(self.registration.scope);
+  return (
+    url.pathname === scopeUrl.pathname ||
+    url.pathname === `${scopeUrl.pathname}index.html` ||
+    url.pathname.endsWith(".html")
+  );
+}
+
+function withIsolationHeaders(response, { includeCoop = true } = {}) {
+  if (
+    !response ||
+    response.status === 0 ||
+    response.type === "opaque" ||
+    response.type === "opaqueredirect"
+  ) {
     return response;
-  } catch (err) {
-    const cached = await cache.match(request);
-    if (cached) {
-      return cached;
-    }
-    if (request.mode === "navigate") {
-      const fallbackIndex = await cache.match("./index.html");
-      if (fallbackIndex) {
-        return fallbackIndex;
-      }
-    }
-    throw err;
   }
+  const headers = new Headers(response.headers);
+  if (includeCoop) {
+    headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  }
+  headers.set("Cross-Origin-Embedder-Policy", "credentialless");
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
 }
 
-async function cacheFirst(request) {
-  const cache = await caches.open(CDN_CACHE);
+async function cacheFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
   const cached = await cache.match(request);
   if (cached) {
     return cached;
   }
   const response = await fetch(request);
   if (response && (response.ok || response.type === "opaque")) {
-    cache.put(request, response.clone());
+    await cache.put(request, response.clone());
   }
   return response;
+}
+
+async function networkFirstHtml(request) {
+  const cache = await caches.open(APP_CACHE);
+  try {
+    const response = await fetch(request);
+    if (response && response.ok) {
+      await cache.put(request, response.clone());
+    }
+    return withIsolationHeaders(response, { includeCoop: true });
+  } catch (err) {
+    const cached = await cache.match(request);
+    if (cached) {
+      return withIsolationHeaders(cached, { includeCoop: true });
+    }
+    const fallbackIndex = await cache.match("./index.html");
+    if (fallbackIndex) {
+      return withIsolationHeaders(fallbackIndex, { includeCoop: true });
+    }
+    throw err;
+  }
+}
+
+async function staleWhileRevalidate(request, cacheName, event) {
+  const cache = await caches.open(cacheName);
+  const cached = await cache.match(request);
+
+  const networkPromise = fetch(request)
+    .then(async (response) => {
+      if (response && response.ok) {
+        await cache.put(request, response.clone());
+      }
+      return response;
+    })
+    .catch(() => null);
+
+  if (cached) {
+    event.waitUntil(networkPromise);
+    return withIsolationHeaders(cached, { includeCoop: false });
+  }
+
+  const networkResponse = await networkPromise;
+  if (networkResponse) {
+    return withIsolationHeaders(networkResponse, { includeCoop: false });
+  }
+  throw new Error("Offline and resource is not cached.");
 }
 
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") {
+    return;
+  }
+  if (request.cache === "only-if-cached" && request.mode !== "same-origin") {
     return;
   }
 
@@ -116,12 +194,24 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.origin === self.location.origin) {
-    event.respondWith(networkFirst(request));
+  if (isModelHostOrWeight(url)) {
     return;
   }
 
-  if (isExternalModelOrCdn(url)) {
-    event.respondWith(cacheFirst(request));
+  if (url.origin === self.location.origin) {
+    if (isIpaDictionaryRequest(url)) {
+      event.respondWith(cacheFirst(request, DICT_CACHE));
+      return;
+    }
+    if (isHtmlRequest(request, url)) {
+      event.respondWith(networkFirstHtml(request));
+      return;
+    }
+    event.respondWith(staleWhileRevalidate(request, APP_CACHE, event));
+    return;
+  }
+
+  if (isCacheableCdnAsset(url)) {
+    event.respondWith(cacheFirst(request, CDN_CACHE));
   }
 });

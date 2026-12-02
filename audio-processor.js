@@ -6,13 +6,89 @@ const MIME_CANDIDATES = [
 ];
 
 const TARGET_SAMPLE_RATE = 16000;
+const CAPTURE_SAMPLE_RATE = 48000;
 const MIN_DURATION_MS = 200;
 const MIN_BLOB_BYTES = 500;
-const SILENCE_PEAK_THRESHOLD = 0.008;
-const TRIM_AMPLITUDE_THRESHOLD = 0.015;
-const TRIM_MARGIN_MS = 120;
+const MIN_PEAK_FLOOR = 0.008;
+const FRAME_MS = 20;
+const FRAME_SAMPLES = Math.round((FRAME_MS / 1000) * TARGET_SAMPLE_RATE);
+const PRE_HANGOVER_MS = 180;
+const POST_HANGOVER_MS = 220;
+const LONG_PAUSE_FRAMES = Math.round(1500 / FRAME_MS);
 const NORMALIZE_TARGET_PEAK = 0.9;
 const NORMALIZE_MAX_GAIN = 12;
+const RNNOISE_LOAD_TIMEOUT_MS = 2500;
+
+const RNNOISE_ESM_URL = "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/+esm";
+const RNNOISE_WORKLET_URLS = [
+  "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/dist/rnnoise/workletProcessor.js",
+  "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/rnnoiseWorklet.js"
+];
+const RNNOISE_WASM_CANDIDATES = [
+  {
+    url: "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/dist/rnnoise.wasm",
+    simdUrl: "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/dist/rnnoise_simd.wasm"
+  },
+  {
+    url: "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/rnnoise.wasm",
+    simdUrl: "https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor/rnnoise_simd.wasm"
+  }
+];
+
+const FALLBACK_GATE_PROCESSOR_CODE = `
+class SpeakClearNoiseGateProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.noiseFloor = 0.002;
+    this.env = 0;
+    this.gain = 1;
+  }
+  process(inputs, outputs) {
+    const input = inputs[0];
+    const output = outputs[0];
+    if (!input || input.length === 0 || !output || output.length === 0) {
+      return true;
+    }
+    const chIn = input[0];
+    const chOut = output[0];
+    if (!chIn || !chOut) {
+      return true;
+    }
+    let sumSq = 0;
+    for (let i = 0; i < chIn.length; i++) {
+      const s = chIn[i];
+      sumSq += s * s;
+    }
+    const blockRms = Math.sqrt(sumSq / chIn.length);
+    if (blockRms < this.noiseFloor) {
+      this.noiseFloor = this.noiseFloor * 0.98 + blockRms * 0.02;
+    } else {
+      this.noiseFloor = this.noiseFloor * 0.9995 + blockRms * 0.0005;
+    }
+    const threshold = Math.max(0.003, this.noiseFloor * 2.4);
+    const atk = 0.25;
+    const rel = 0.012;
+    for (let i = 0; i < chIn.length; i++) {
+      const absSample = Math.abs(chIn[i]);
+      const coeff = absSample > this.env ? atk : rel;
+      this.env += (absSample - this.env) * coeff;
+      const targetGain = this.env >= threshold
+        ? 1
+        : Math.max(0.18, Math.pow(this.env / threshold, 1.4));
+      this.gain += (targetGain - this.gain) * (targetGain > this.gain ? 0.35 : 0.015);
+      chOut[i] = chIn[i] * this.gain;
+    }
+    for (let ch = 1; ch < output.length; ch++) {
+      const extraOut = output[ch];
+      if (extraOut) {
+        extraOut.set(chOut);
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("speakclear-noise-gate", SpeakClearNoiseGateProcessor);
+`;
 
 export class AudioValidationError extends Error {
   constructor(code, message) {
@@ -28,9 +104,47 @@ export function revokeAudioUrl(url) {
   }
 }
 
+function withTimeout(promise, timeoutMs) {
+  let timerId = 0;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      reject(new Error("Timed out loading audio processor."));
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timerId);
+  });
+}
+
+async function fetchFirstText(urls) {
+  for (const url of urls) {
+    try {
+      const res = await fetch(url);
+      if (res && res.ok) {
+        return await res.text();
+      }
+    } catch {
+      continue;
+    }
+  }
+  throw new Error("Unable to fetch RNNoise worklet module.");
+}
+
+async function addWorkletFromCode(audioCtx, code) {
+  const blob = new Blob([code], { type: "application/javascript" });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    await audioCtx.audioWorklet.addModule(blobUrl);
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
 export class AudioCaptureManager {
   constructor() {
     this._session = null;
+    this._rnnoiseAssets = null;
+    this._rnnoiseLoadPromise = null;
   }
 
   static getSupportedMimeType() {
@@ -56,7 +170,84 @@ export class AudioCaptureManager {
     return Boolean(this._session);
   }
 
-  async start({ onLevel = null, onTick = null } = {}) {
+  async _ensureRnnoiseAssets() {
+    if (this._rnnoiseAssets) {
+      return this._rnnoiseAssets;
+    }
+    if (!this._rnnoiseLoadPromise) {
+      this._rnnoiseLoadPromise = withTimeout(
+        (async () => {
+          const mod = await import(RNNOISE_ESM_URL);
+          const { RnnoiseWorkletNode, loadRnnoise } = mod || {};
+          if (typeof RnnoiseWorkletNode !== "function" || typeof loadRnnoise !== "function") {
+            throw new Error("RNNoise module exports unavailable.");
+          }
+          const workletCode = await fetchFirstText(RNNOISE_WORKLET_URLS);
+          let wasmBinary = null;
+          for (const candidate of RNNOISE_WASM_CANDIDATES) {
+            try {
+              wasmBinary = await loadRnnoise(candidate);
+              if (wasmBinary) {
+                break;
+              }
+            } catch {
+              continue;
+            }
+          }
+          if (!wasmBinary) {
+            throw new Error("RNNoise WASM binary failed to load.");
+          }
+          const assets = { RnnoiseWorkletNode, workletCode, wasmBinary };
+          this._rnnoiseAssets = assets;
+          return assets;
+        })(),
+        RNNOISE_LOAD_TIMEOUT_MS
+      ).catch((err) => {
+        this._rnnoiseLoadPromise = null;
+        throw err;
+      });
+    }
+    return this._rnnoiseLoadPromise;
+  }
+
+  warmupNoiseFilter() {
+    this._ensureRnnoiseAssets().catch(() => {});
+  }
+
+  async _createNoiseSuppressionNode(audioCtx) {
+    if (!audioCtx.audioWorklet || typeof AudioWorkletNode === "undefined") {
+      return { node: null, mode: "dsp-only" };
+    }
+
+    try {
+      const assets = await this._ensureRnnoiseAssets();
+      await addWorkletFromCode(audioCtx, assets.workletCode);
+      const rnnoiseNode = new assets.RnnoiseWorkletNode(audioCtx, {
+        wasmBinary: assets.wasmBinary,
+        maxChannels: 1
+      });
+      return { node: rnnoiseNode, mode: "rnnoise" };
+    } catch {
+      try {
+        await addWorkletFromCode(audioCtx, FALLBACK_GATE_PROCESSOR_CODE);
+        const gateNode = new AudioWorkletNode(audioCtx, "speakclear-noise-gate", {
+          numberOfInputs: 1,
+          numberOfOutputs: 1,
+          outputChannelCount: [1]
+        });
+        return { node: gateNode, mode: "spectral-gate" };
+      } catch {
+        return { node: null, mode: "dsp-only" };
+      }
+    }
+  }
+
+  async start({
+    onLevel = null,
+    onSpectrum = null,
+    onTick = null,
+    aiNoiseFilter = true
+  } = {}) {
     if (this._session) {
       await this.abort();
     }
@@ -78,7 +269,7 @@ export class AudioCaptureManager {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
-          noiseSuppression: true,
+          noiseSuppression: false,
           autoGainControl: true
         }
       });
@@ -106,28 +297,83 @@ export class AudioCaptureManager {
       if (!AudioCtx) {
         throw new Error("AudioContext is not available in this browser.");
       }
-      audioCtx = new AudioCtx();
+
+      try {
+        audioCtx = new AudioCtx({ sampleRate: CAPTURE_SAMPLE_RATE });
+      } catch {
+        audioCtx = new AudioCtx();
+      }
       if (audioCtx.state === "suspended") {
         await audioCtx.resume();
       }
 
       const source = audioCtx.createMediaStreamSource(stream);
+      const highpass = audioCtx.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 90;
+      highpass.Q.value = 0.7;
+
+      const lowpass = audioCtx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 7500;
+      lowpass.Q.value = 0.7;
+
+      const compressor = audioCtx.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 3;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.15;
+
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(compressor);
+
+      let noiseNode = null;
+      let noiseMode = "dsp-only";
+      if (aiNoiseFilter) {
+        const layer2 = await this._createNoiseSuppressionNode(audioCtx);
+        noiseNode = layer2.node;
+        noiseMode = layer2.mode;
+      }
+
+      const tailNode = noiseNode || compressor;
+      if (noiseNode) {
+        compressor.connect(noiseNode);
+      }
+
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.72;
-      source.connect(analyser);
+      tailNode.connect(analyser);
+
+      let destination = null;
+      let recordStream = stream;
+      if (typeof audioCtx.createMediaStreamDestination === "function") {
+        destination = audioCtx.createMediaStreamDestination();
+        tailNode.connect(destination);
+        if (destination.stream && destination.stream.getAudioTracks().length > 0) {
+          recordStream = destination.stream;
+        }
+      }
 
       const mimeType = AudioCaptureManager.getSupportedMimeType();
       const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
+        ? new MediaRecorder(recordStream, { mimeType })
+        : new MediaRecorder(recordStream);
 
       const chunks = [];
       const session = {
         stream,
         audioCtx,
         source,
+        highpass,
+        lowpass,
+        compressor,
+        noiseNode,
+        noiseMode,
         analyser,
+        destination,
         recorder,
         mimeType: recorder.mimeType || mimeType || "audio/webm",
         chunks,
@@ -137,6 +383,7 @@ export class AudioCaptureManager {
         aborted: false,
         stopping: false,
         onLevel,
+        onSpectrum,
         onTick,
         stopPromise: null
       };
@@ -154,6 +401,7 @@ export class AudioCaptureManager {
       };
 
       const timeData = new Uint8Array(analyser.fftSize);
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
       const updateMeter = () => {
         if (session.aborted || session.stopping) {
           return;
@@ -168,6 +416,10 @@ export class AudioCaptureManager {
         const normalized = Math.min(1, Math.sqrt(rms) * 1.45);
         if (typeof onLevel === "function") {
           onLevel(normalized);
+        }
+        if (typeof onSpectrum === "function") {
+          analyser.getByteFrequencyData(freqData);
+          onSpectrum(freqData, normalized);
         }
         if (typeof onTick === "function") {
           onTick((performance.now() - session.startTimeMs) / 1000);
@@ -184,12 +436,13 @@ export class AudioCaptureManager {
         }
       }, 250);
       this._session = session;
+      return { noiseMode };
     } catch (err) {
       stream.getTracks().forEach((track) => {
         try {
           track.stop();
         } catch {
-          // Ignore track stop errors.
+          return;
         }
       });
       if (audioCtx) {
@@ -278,7 +531,7 @@ export class AudioCaptureManager {
         session.recorder.onerror = null;
         session.recorder.stop();
       } catch {
-        // Ignore stop error during forced abort.
+        return;
       }
     }
     await this._cleanupSession(session);
@@ -290,7 +543,7 @@ export class AudioCaptureManager {
       try {
         cancelAnimationFrame(session.rafId);
       } catch {
-        // Ignore RAF cancel error.
+        session.rafId = 0;
       }
       session.rafId = 0;
     }
@@ -298,7 +551,7 @@ export class AudioCaptureManager {
       try {
         clearInterval(session.timerInterval);
       } catch {
-        // Ignore interval clear error.
+        session.timerInterval = 0;
       }
       session.timerInterval = 0;
     }
@@ -306,7 +559,27 @@ export class AudioCaptureManager {
       try {
         session.onLevel(0);
       } catch {
-        // Ignore callback error.
+        session.onLevel = null;
+      }
+    }
+    if (typeof session.onSpectrum === "function") {
+      try {
+        session.onSpectrum(null, 0);
+      } catch {
+        session.onSpectrum = null;
+      }
+    }
+    if (session.destination && session.destination.stream) {
+      try {
+        session.destination.stream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            return;
+          }
+        });
+      } catch {
+        session.destination = null;
       }
     }
     if (session.stream) {
@@ -315,30 +588,44 @@ export class AudioCaptureManager {
           try {
             track.stop();
           } catch {
-            // Ignore track stop error.
+            return;
           }
         });
       } catch {
-        // Ignore stream cleanup error.
+        session.stream = null;
       }
       session.stream = null;
     }
-    if (session.source) {
-      try {
-        session.source.disconnect();
-      } catch {
-        // Ignore disconnect error.
+
+    const nodes = [
+      "source",
+      "highpass",
+      "lowpass",
+      "compressor",
+      "noiseNode",
+      "analyser",
+      "destination"
+    ];
+    for (const key of nodes) {
+      const node = session[key];
+      if (!node) continue;
+      if (key === "noiseNode" && typeof node.destroy === "function") {
+        try {
+          node.destroy();
+        } catch {
+          session[key] = null;
+        }
       }
-      session.source = null;
-    }
-    if (session.analyser) {
-      try {
-        session.analyser.disconnect();
-      } catch {
-        // Ignore analyser disconnect error.
+      if (typeof node.disconnect === "function") {
+        try {
+          node.disconnect();
+        } catch {
+          session[key] = null;
+        }
       }
-      session.analyser = null;
+      session[key] = null;
     }
+
     if (session.audioCtx) {
       const ctx = session.audioCtx;
       session.audioCtx = null;
@@ -391,8 +678,8 @@ export class AudioCaptureManager {
     }
 
     const dcCleaned = this._removeDcAndValidate(resampled);
-    const trimmed = this._trimSilence(dcCleaned);
-    const normalized = this._normalizePeak(trimmed);
+    const vad = this._adaptiveVadAndTrim(dcCleaned);
+    const normalized = this._normalizePeak(vad.trimmed);
     const float32Audio = padSilenceMs > 0
       ? this._padSilence(normalized, padSilenceMs)
       : normalized;
@@ -402,7 +689,11 @@ export class AudioCaptureManager {
       blob,
       audioUrl,
       float32Audio,
-      durationSec: audioBuffer.duration
+      durationSec: audioBuffer.duration,
+      activeSpeechDurationSec: vad.activeSpeechDurationSec,
+      longPauseCount: vad.longPauseCount,
+      noiseFloorDb: vad.noiseFloorDb,
+      noiseMode: session.noiseMode || "dsp-only"
     };
   }
 
@@ -467,7 +758,7 @@ export class AudioCaptureManager {
     }
     const rms = Math.sqrt(sumSq / len);
 
-    if (peak < SILENCE_PEAK_THRESHOLD || rms === 0) {
+    if (peak < MIN_PEAK_FLOOR || rms === 0) {
       throw new AudioValidationError(
         "SILENT_AUDIO",
         "No speech detected. Please check your microphone and speak louder."
@@ -476,31 +767,89 @@ export class AudioCaptureManager {
     return output;
   }
 
-  _trimSilence(samples) {
+  _adaptiveVadAndTrim(samples) {
     const len = samples.length;
-    let firstSpeech = -1;
-    let lastSpeech = -1;
+    const numFrames = Math.max(1, Math.floor(len / FRAME_SAMPLES));
+    const frameRms = new Float32Array(numFrames);
+    let maxFrameRms = 0;
 
-    for (let i = 0; i < len; i++) {
-      if (Math.abs(samples[i]) >= TRIM_AMPLITUDE_THRESHOLD) {
-        firstSpeech = i;
+    for (let f = 0; f < numFrames; f++) {
+      const start = f * FRAME_SAMPLES;
+      const end = f === numFrames - 1 ? len : start + FRAME_SAMPLES;
+      const count = Math.max(1, end - start);
+      let sumSq = 0;
+      for (let i = start; i < end; i++) {
+        const s = samples[i];
+        sumSq += s * s;
+      }
+      const r = Math.sqrt(sumSq / count);
+      frameRms[f] = r;
+      if (r > maxFrameRms) {
+        maxFrameRms = r;
+      }
+    }
+
+    const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+    const p15Idx = Math.floor((sortedRms.length - 1) * 0.15);
+    const noiseFloor = sortedRms[p15Idx] || 0;
+    const speechThreshold = Math.max(0.012, noiseFloor * 2.8);
+    const noiseFloorDb = Math.round(20 * Math.log10(Math.max(noiseFloor, 1e-6)) * 10) / 10;
+
+    if (maxFrameRms < speechThreshold) {
+      throw new AudioValidationError(
+        "SILENT_AUDIO",
+        "No speech detected above background noise. Please speak closer to your microphone."
+      );
+    }
+
+    let firstSpeechFrame = -1;
+    let lastSpeechFrame = -1;
+    for (let f = 0; f < numFrames; f++) {
+      if (frameRms[f] >= speechThreshold) {
+        firstSpeechFrame = f;
         break;
       }
     }
-    if (firstSpeech === -1) {
-      return samples;
-    }
-    for (let i = len - 1; i >= firstSpeech; i--) {
-      if (Math.abs(samples[i]) >= TRIM_AMPLITUDE_THRESHOLD) {
-        lastSpeech = i;
+    for (let f = numFrames - 1; f >= firstSpeechFrame; f--) {
+      if (frameRms[f] >= speechThreshold) {
+        lastSpeechFrame = f;
         break;
       }
     }
 
-    const marginSamples = Math.round((TRIM_MARGIN_MS / 1000) * TARGET_SAMPLE_RATE);
-    const startIdx = Math.max(0, firstSpeech - marginSamples);
-    const endIdx = Math.min(len, lastSpeech + 1 + marginSamples);
-    return samples.subarray(startIdx, endIdx);
+    let longPauseCount = 0;
+    let longPauseFrames = 0;
+    let silentRun = 0;
+    for (let f = firstSpeechFrame; f <= lastSpeechFrame; f++) {
+      if (frameRms[f] < speechThreshold) {
+        silentRun += 1;
+      } else {
+        if (silentRun >= LONG_PAUSE_FRAMES) {
+          longPauseCount += 1;
+          longPauseFrames += silentRun;
+        }
+        silentRun = 0;
+      }
+    }
+
+    const spanFrames = Math.max(1, lastSpeechFrame - firstSpeechFrame + 1);
+    const activeFrames = Math.max(1, spanFrames - longPauseFrames);
+    const activeSpeechDurationSec = Math.max(
+      0.3,
+      Math.round((activeFrames * (FRAME_MS / 1000)) * 100) / 100
+    );
+
+    const preSamples = Math.round((PRE_HANGOVER_MS / 1000) * TARGET_SAMPLE_RATE);
+    const postSamples = Math.round((POST_HANGOVER_MS / 1000) * TARGET_SAMPLE_RATE);
+    const startIdx = Math.max(0, firstSpeechFrame * FRAME_SAMPLES - preSamples);
+    const endIdx = Math.min(len, (lastSpeechFrame + 1) * FRAME_SAMPLES + postSamples);
+
+    return {
+      trimmed: samples.subarray(startIdx, endIdx),
+      activeSpeechDurationSec,
+      longPauseCount,
+      noiseFloorDb
+    };
   }
 
   _normalizePeak(samples) {

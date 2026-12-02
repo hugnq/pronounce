@@ -1,3 +1,64 @@
+export const PRACTICE_LIBRARY = Object.freeze([
+  {
+    id: "essentials",
+    title: "Pronunciation Essentials (Default)",
+    level: "Mixed",
+    text:
+      "Mastering English pronunciation takes patience, even when a tricky schedule gets in the way. " +
+      "I thought the colonel walked through the historic square at 21 minutes past nine, didn't he? " +
+      "Although knight and night sound identical, subtle differences in rhythm can transform how clearly you speak. " +
+      "Practice every challenging phrase aloud until each vowel and consonant feels completely natural."
+  },
+  {
+    id: "daily",
+    title: "Daily Conversation (A2–B1)",
+    level: "A2–B1",
+    text:
+      "Could you tell me where the nearest train station is? " +
+      "I'm meeting my friends around quarter past six for dinner downtown. " +
+      "Actually, we've been planning this weekend trip for months, and everyone's really excited. " +
+      "Don't forget to bring a light jacket because the evening breeze gets chilly."
+  },
+  {
+    id: "ielts",
+    title: "IELTS Speaking Part 2 — Technology & Habits (B2–C1)",
+    level: "B2–C1",
+    text:
+      "Over the past decade, digital tools have fundamentally reshaped how I organize my daily routine. " +
+      "Although constant notifications can be distracting, thoughtful boundaries help me preserve deep focus. " +
+      "Specifically, I schedule 45 minutes every morning for uninterrupted reading before checking messages. " +
+      "Ultimately, technology works best when it amplifies human curiosity rather than replacing genuine reflection."
+  },
+  {
+    id: "business",
+    title: "Business & Tech Presentation Pitch",
+    level: "B2–C1",
+    text:
+      "Good morning everyone, and thank you for joining our quarterly architecture review. " +
+      "Our primary objective this quarter was reducing startup latency by 60 percent across mobile devices. " +
+      "By shifting heavy processing directly to the browser, we eliminated costly server bottlenecks entirely. " +
+      "Let's walk through the benchmark metrics and discuss how this scales for enterprise customers."
+  },
+  {
+    id: "endings",
+    title: "Ending Sounds Mastery (/t/, /d/, /s/, /z/, /k/)",
+    level: "Targeted",
+    text:
+      "Last week, Mark picked up five fresh crisp apples and packed his rugged canvas backpack. " +
+      "She walked past the locked gate, noticed six bright lights, and checked her watch twice. " +
+      "Clean final consonants keep past tense verbs distinct from present forms in rapid speech."
+  },
+  {
+    id: "tricky",
+    title: "Tricky Sounds & Tongue Twisters (/θ/, /ð/, /ɹ/ vs /ɫ/)",
+    level: "Challenging",
+    text:
+      "Three thoughtful brothers gathered feathers along the northern river trail on Thursday morning. " +
+      "Truly rural roads rarely lead straight through thick clouds without steep turns. " +
+      "Whether the weather stays warm or turns thoroughly frigid, careful breath control steadies your voice."
+  }
+]);
+
 const ABBREVIATIONS = new Set([
   "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "st.", "vs.",
   "etc.", "e.g.", "i.e.", "u.s.", "u.k.", "u.s.a.", "a.m.", "p.m.",
@@ -36,6 +97,7 @@ const CONTRACTIONS = {
   "when's": ["when", "is"],
   "why's": ["why", "is"],
   "how's": ["how", "is"],
+  "everyone's": ["everyone", "is"],
   "isn't": ["is", "not"],
   "aren't": ["are", "not"],
   "wasn't": ["was", "not"],
@@ -124,6 +186,7 @@ const FALLBACK_IPA = new Map([
   ["were", "/wɝ/"],
   ["be", "/bi/"],
   ["been", "/bɪn/"],
+  ["being", "/ˈbiɪŋ/"],
   ["have", "/hæv/"],
   ["has", "/hæz/"],
   ["had", "/hæd/"],
@@ -145,10 +208,15 @@ const FALLBACK_IPA = new Map([
   ["it", "/ɪt/"],
   ["we", "/wi/"],
   ["they", "/ðeɪ/"],
+  ["me", "/mi/"],
+  ["him", "/hɪm/"],
+  ["them", "/ðɛm/"],
+  ["us", "/əs/"],
   ["my", "/maɪ/"],
   ["your", "/jʊɹ/"],
   ["his", "/hɪz/"],
   ["her", "/hɝ/"],
+  ["our", "/aʊɝ/"],
   ["their", "/ðɛɹ/"],
   ["this", "/ðɪs/"],
   ["that", "/ðæt/"],
@@ -181,13 +249,32 @@ const FALLBACK_IPA = new Map([
   ["just", "/dʒəst/"],
   ["only", "/oʊnɫi/"],
   ["also", "/ɔɫsoʊ/"],
+  ["into", "/ˈɪntu/"],
+  ["over", "/ˈoʊvɝ/"],
+  ["about", "/əˈbaʊt/"],
+  ["even", "/ˈivən/"],
+  ["still", "/stɪɫ/"],
+  ["until", "/ənˈtɪɫ/"],
+  ["because", "/bɪˈkɔz/"],
+  ["while", "/waɪɫ/"],
+  ["good", "/ɡʊd/"],
+  ["great", "/ɡɹeɪt/"],
+  ["time", "/taɪm/"],
+  ["make", "/meɪk/"],
+  ["take", "/teɪk/"],
+  ["takes", "/teɪks/"],
+  ["speak", "/spik/"],
+  ["english", "/ˈɪŋɡɫɪʃ/"],
+  ["practice", "/ˈpɹæktəs/"],
   ["pronunciation", "/pɹəˌnənsiˈeɪʃən/"],
   ["colonel", "/ˈkɝnəɫ/"],
   ["kernel", "/ˈkɝnəɫ/"],
   ["through", "/ˈθɹu/"],
   ["thought", "/ˈθɔt/"],
   ["though", "/ˈðoʊ/"],
+  ["although", "/ˌɔɫˈðoʊ/"],
   ["thorough", "/ˈθɝoʊ/"],
+  ["thoroughly", "/ˈθɝoʊɫi/"],
   ["tough", "/ˈtəf/"],
   ["enough", "/ɪˈnəf/"],
   ["schedule", "/ˈskɛdʒuɫ/"],
@@ -253,6 +340,8 @@ const FALLBACK_IPA = new Map([
   ["rhythm", "/ˈɹɪðəm/"],
   ["vowel", "/ˈvaʊəɫ/"],
   ["consonant", "/ˈkɑnsənənt/"],
+  ["patience", "/ˈpeɪʃəns/"],
+  ["natural", "/ˈnætʃɝəɫ/"],
   ["mr", "/ˈmɪstɝ/"],
   ["mrs", "/ˈmɪsɪz/"],
   ["ms", "/ˈmɪz/"],
@@ -287,15 +376,71 @@ const FALLBACK_IPA = new Map([
   ["ten", "/ˈtɛn/"],
   ["eleven", "/ɪˈɫɛvən/"],
   ["twelve", "/ˈtwɛɫv/"],
+  ["thirteen", "/ˈθɝˈtin/"],
+  ["fourteen", "/ˈfɔɹˈtin/"],
+  ["fifteen", "/ˈfɪfˈtin/"],
+  ["sixteen", "/ˈsɪksˈtin/"],
+  ["seventeen", "/ˈsɛvənˈtin/"],
+  ["eighteen", "/eɪˈtin/"],
+  ["nineteen", "/ˈnaɪnˈtin/"],
   ["twenty", "/ˈtwɛni/"],
+  ["thirty", "/ˈθɝti/"],
+  ["forty", "/ˈfɔɹti/"],
+  ["fifty", "/ˈfɪfti/"],
+  ["sixty", "/ˈsɪksti/"],
+  ["seventy", "/ˈsɛvənti/"],
+  ["eighty", "/ˈeɪti/"],
+  ["ninety", "/ˈnaɪnti/"],
   ["hundred", "/ˈhəndɹəd/"],
-  ["thousand", "/ˈθaʊzənd/"]
+  ["thousand", "/ˈθaʊzənd/"],
+  ["million", "/ˈmɪɫjən/"]
 ]);
 
 const MULTI_CHAR_PHONEMES = ["tʃ", "dʒ", "eɪ", "aɪ", "ɔɪ", "aʊ", "oʊ"];
 const SIBILANT_ENDINGS = ["tʃ", "dʒ", "s", "z", "ʃ", "ʒ"];
 const VOICELESS_ENDINGS = new Set(["p", "t", "k", "f", "θ", "s", "ʃ", "tʃ"]);
 const VOICELESS_ED_ENDINGS = new Set(["p", "k", "f", "θ", "s", "ʃ", "tʃ"]);
+
+const VOWEL_PHONEMES = new Set([
+  "i", "ɪ", "eɪ", "ɛ", "æ", "ɑ", "ɔ", "oʊ", "ʊ", "u", "ə", "ɝ", "aɪ", "aʊ", "ɔɪ", "e", "o", "a"
+]);
+
+const VOICING_PAIR_MAP = new Map([
+  ["p", "b"], ["b", "p"],
+  ["t", "d"], ["d", "t"],
+  ["k", "ɡ"], ["ɡ", "k"],
+  ["f", "v"], ["v", "f"],
+  ["θ", "ð"], ["ð", "θ"],
+  ["s", "z"], ["z", "s"],
+  ["ʃ", "ʒ"], ["ʒ", "ʃ"],
+  ["tʃ", "dʒ"], ["dʒ", "tʃ"]
+]);
+
+const CLOSE_VOWEL_PAIRS = new Set([
+  "i|ɪ", "ɪ|i",
+  "u|ʊ", "ʊ|u",
+  "eɪ|ɛ", "ɛ|eɪ",
+  "ɛ|æ", "æ|ɛ",
+  "ɑ|ɔ", "ɔ|ɑ",
+  "æ|ɑ", "ɑ|æ",
+  "ə|ɝ", "ɝ|ə",
+  "oʊ|ɔ", "ɔ|oʊ",
+  "ɪ|ɛ", "ɛ|ɪ",
+  "ə|ɪ", "ɪ|ə",
+  "ʊ|ə", "ə|ʊ",
+  "aɪ|aʊ", "aʊ|aɪ",
+  "ɝ|ɔ", "ɔ|ɝ"
+]);
+
+const CLOSE_CONSONANT_PAIRS = new Set([
+  "θ|t", "t|θ", "θ|s", "s|θ", "θ|f", "f|θ",
+  "ð|d", "d|ð", "ð|z", "z|ð", "ð|v", "v|ð",
+  "ɹ|ɫ", "ɫ|ɹ",
+  "n|ŋ", "ŋ|n", "m|n", "n|m",
+  "ʃ|s", "s|ʃ", "tʃ|ʃ", "ʃ|tʃ", "dʒ|ʒ", "ʒ|dʒ",
+  "w|v", "v|w", "b|v", "v|b",
+  "tʃ|t", "t|tʃ", "dʒ|d", "d|dʒ"
+]);
 
 export function classifyScore(score) {
   if (score >= 85) return "correct";
@@ -392,8 +537,29 @@ function stripIpaDecorators(ipa) {
     .trim();
 }
 
+export function normalizeGaIpaCore(ipaStr) {
+  let core = String(ipaStr || "")
+    .replace(/[~\/ˈˌː\s]/g, "")
+    .replace(/əʊ/g, "oʊ");
+  core = core.replace(/(?<![aeɔ])ɪə(?![ɹr])/g, "ɪɹ");
+  core = core.replace(/(?<![aeɔ])ɪə(?=[ɹr])/g, "ɪ");
+  core = core.replace(/eə(?![ɹr])/g, "ɛɹ");
+  core = core.replace(/eə(?=[ɹr])/g, "ɛ");
+  core = core.replace(/(?<![ao])ʊə(?![ɹr])/g, "ʊɹ");
+  core = core.replace(/(?<![ao])ʊə(?=[ɹr])/g, "ʊ");
+  return core
+    .replace(/ɐ/g, "ə")
+    .replace(/ɒ/g, "ɑ")
+    .replace(/ʌ/g, "ə")
+    .replace(/ɚ/g, "ɝ")
+    .replace(/ɜ/g, "ɝ")
+    .replace(/g/g, "ɡ")
+    .replace(/r/g, "ɹ")
+    .replace(/l/g, "ɫ");
+}
+
 function getFinalPhoneme(ipaStr) {
-  const raw = stripIpaDecorators(ipaStr).replace(/[ˈˌː\s]/g, "");
+  const raw = normalizeGaIpaCore(stripIpaDecorators(ipaStr));
   for (const multi of MULTI_CHAR_PHONEMES) {
     if (raw.endsWith(multi)) {
       return multi;
@@ -403,7 +569,7 @@ function getFinalPhoneme(ipaStr) {
 }
 
 function graphemeToIpa(word) {
-  let w = String(word || "").toLowerCase().replace(/[^a-z]/g, "");
+  const w = String(word || "").toLowerCase().replace(/[^a-z]/g, "");
   if (!w) {
     return "~/.../";
   }
@@ -500,6 +666,7 @@ export class IpaDictionary {
     this.dict = Object.create(null);
     this._size = 0;
     this.loaded = false;
+    this._loadPromise = null;
   }
 
   get size() {
@@ -507,43 +674,77 @@ export class IpaDictionary {
   }
 
   loadFromObject(obj, { assumeLowercase = false } = {}) {
-    if (assumeLowercase && obj && typeof obj === "object") {
-      this.dict = obj;
-      this._size = Object.keys(obj).length;
-      this.loaded = this._size > 0;
-      return;
-    }
     this.dict = Object.create(null);
     this._size = 0;
     if (obj && typeof obj === "object") {
+      let hasNested = false;
       for (const key in obj) {
         if (!Object.hasOwn(obj, key)) continue;
         const val = obj[key];
         if (typeof val === "string" && val) {
-          const lower = key.toLowerCase();
+          const lower = assumeLowercase ? key : key.toLowerCase();
           if (!Object.hasOwn(this.dict, lower)) {
             this._size += 1;
           }
           this.dict[lower] = val;
+        } else if (val && typeof val === "object" && !Array.isArray(val)) {
+          hasNested = true;
+          for (const subKey in val) {
+            if (!Object.hasOwn(val, subKey)) continue;
+            const subVal = val[subKey];
+            if (typeof subVal === "string" && subVal) {
+              const lower = assumeLowercase ? subKey : subKey.toLowerCase();
+              if (!Object.hasOwn(this.dict, lower)) {
+                this._size += 1;
+              }
+              this.dict[lower] = subVal;
+            }
+          }
         }
+      }
+      if (assumeLowercase && !hasNested && this._size > 0) {
+        this.loaded = true;
+        return;
       }
     }
     this.loaded = this._size > 0;
   }
 
-  async load(url = "./ipa-dict.json") {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        return false;
-      }
-      const data = await response.json();
-      this.loadFromObject(data, { assumeLowercase: true });
-      return this.loaded;
-    } catch {
-      this.loaded = false;
-      return false;
+  async load(url = "./dict/_misc.json") {
+    if (this.loaded) {
+      return true;
     }
+    if (!this._loadPromise) {
+      this._loadPromise = (async () => {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) {
+            this.loaded = false;
+            return false;
+          }
+          const data = await response.json();
+          this.loadFromObject(data, { assumeLowercase: true });
+          return this.loaded;
+        } catch {
+          this.loaded = false;
+          return false;
+        }
+      })().then((ok) => {
+        if (!ok) {
+          this._loadPromise = null;
+        }
+        return ok;
+      });
+    }
+    return this._loadPromise;
+  }
+
+  whenReady() {
+    return this._loadPromise || Promise.resolve(this.loaded);
+  }
+
+  async ensureWords() {
+    return this.whenReady();
   }
 
   _lookupDirect(word) {
@@ -715,16 +916,7 @@ export class IpaDictionary {
 }
 
 export function segmentIpaPhonemes(ipaStr) {
-  let clean = String(ipaStr || "")
-    .replace(/[~\/ˈˌː\s]/g, "")
-    .replace(/g/g, "ɡ")
-    .replace(/r/g, "ɹ")
-    .replace(/l/g, "ɫ")
-    .replace(/ʌ/g, "ə")
-    .replace(/ɚ/g, "ɝ")
-    .replace(/ɜ/g, "ɝ")
-    .replace(/əʊ/g, "oʊ");
-
+  const clean = normalizeGaIpaCore(ipaStr);
   const phonemes = [];
   let i = 0;
   while (i < clean.length) {
@@ -745,7 +937,48 @@ export function segmentIpaPhonemes(ipaStr) {
   return phonemes;
 }
 
-function levenshtein(a, b) {
+function phonemeSubstitutionCost(a, b) {
+  if (a === b) return 0;
+  if (VOICING_PAIR_MAP.get(a) === b) return 0.55;
+  const key = `${a}|${b}`;
+  if (CLOSE_VOWEL_PAIRS.has(key)) return 0.55;
+  if (CLOSE_CONSONANT_PAIRS.has(key)) return 0.68;
+  const aIsVowel = VOWEL_PHONEMES.has(a);
+  const bIsVowel = VOWEL_PHONEMES.has(b);
+  if (aIsVowel === bIsVowel) return 0.92;
+  return 1.0;
+}
+
+function weightedPhonemeDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  let prev = new Float64Array(n + 1);
+  let curr = new Float64Array(n + 1);
+  for (let j = 0; j <= n; j++) {
+    prev[j] = j;
+  }
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ai = a[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const cost = phonemeSubstitutionCost(ai, b[j - 1]);
+      const del = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + cost;
+      curr[j] = Math.min(del, ins, sub);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+function levenshteinChars(a, b) {
   const m = a.length;
   const n = b.length;
   if (m === 0) return n;
@@ -762,10 +995,7 @@ function levenshtein(a, b) {
     const ai = a[i - 1];
     for (let j = 1; j <= n; j++) {
       const cost = ai === b[j - 1] ? 0 : 1;
-      const del = prev[j] + 1;
-      const ins = curr[j - 1] + 1;
-      const sub = prev[j - 1] + cost;
-      curr[j] = Math.min(del, ins, sub);
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
     }
     const tmp = prev;
     prev = curr;
@@ -800,15 +1030,242 @@ export function computeWordScore(targetWord, heardWord, ipaDict) {
   }
 
   const maxPhonLen = Math.max(targetPhonemes.length, heardPhonemes.length, 1);
-  const ipaSim = 1 - levenshtein(targetPhonemes, heardPhonemes) / maxPhonLen;
+  const dist = weightedPhonemeDistance(targetPhonemes, heardPhonemes);
+  const ipaSim = Math.max(0, 1 - dist / maxPhonLen);
+
+  const targetIsApprox = !targetIpa || targetIpa.startsWith("~");
+  const heardIsApprox = !heardIpa || heardIpa.startsWith("~");
+
+  if (!targetIsApprox && !heardIsApprox) {
+    return Math.max(0, Math.min(100, Math.round(ipaSim * 100)));
+  }
 
   const targetChars = [...target];
   const heardChars = [...heard];
   const maxCharLen = Math.max(targetChars.length, heardChars.length, 1);
-  const charSim = 1 - levenshtein(targetChars, heardChars) / maxCharLen;
+  const charSim = Math.max(0, 1 - levenshteinChars(targetChars, heardChars) / maxCharLen);
+  const blended = ipaSim * 0.65 + charSim * 0.35;
+  return Math.max(0, Math.min(100, Math.round(blended * 100)));
+}
 
-  const rawScore = Math.max(ipaSim, charSim * 0.85) * 100;
-  return Math.max(0, Math.min(100, Math.round(rawScore)));
+function alignPhonemes(targetPhonemes, heardPhonemes) {
+  const m = targetPhonemes.length;
+  const n = heardPhonemes.length;
+  const cols = n + 1;
+  const dp = new Float64Array((m + 1) * cols);
+  const bt = new Uint8Array((m + 1) * cols);
+
+  for (let i = 1; i <= m; i++) {
+    dp[i * cols] = i;
+    bt[i * cols] = 2;
+  }
+  for (let j = 1; j <= n; j++) {
+    dp[j] = j;
+    bt[j] = 3;
+  }
+
+  for (let i = 1; i <= m; i++) {
+    const row = i * cols;
+    const prevRow = (i - 1) * cols;
+    const ti = targetPhonemes[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const subCost = phonemeSubstitutionCost(ti, heardPhonemes[j - 1]);
+      const diag = dp[prevRow + j - 1] + subCost;
+      const del = dp[prevRow + j] + 1;
+      const ins = dp[row + j - 1] + 1;
+
+      if (diag <= del && diag <= ins) {
+        dp[row + j] = diag;
+        bt[row + j] = 1;
+      } else if (del <= ins) {
+        dp[row + j] = del;
+        bt[row + j] = 2;
+      } else {
+        dp[row + j] = ins;
+        bt[row + j] = 3;
+      }
+    }
+  }
+
+  const ops = [];
+  let i = m;
+  let j = n;
+  while (i > 0 || j > 0) {
+    const step = bt[i * cols + j];
+    if (step === 1) {
+      const t = targetPhonemes[i - 1];
+      const h = heardPhonemes[j - 1];
+      ops.push({ type: t === h ? "eq" : "sub", target: t, heard: h, targetIdx: i - 1 });
+      i -= 1;
+      j -= 1;
+    } else if (step === 2) {
+      ops.push({ type: "del", target: targetPhonemes[i - 1], heard: null, targetIdx: i - 1 });
+      i -= 1;
+    } else {
+      ops.push({ type: "ins", target: null, heard: heardPhonemes[j - 1], targetIdx: i });
+      j -= 1;
+    }
+  }
+  ops.reverse();
+  return ops;
+}
+
+export function generatePhonemeCoaching(targetWord, targetIpa, heardWord, heardIpa, score) {
+  const cleanTarget = normalizeWordToken(targetWord);
+  const cleanHeard = normalizeWordToken(heardWord);
+
+  if (score === null || score === undefined) {
+    return {
+      category: "ready",
+      title: "Ready to Practice",
+      tip: "Listen to the native reference first, then record clearly at a natural pace."
+    };
+  }
+
+  if (score >= 95 || (cleanTarget && cleanTarget === cleanHeard)) {
+    return {
+      category: "mastered",
+      title: "Clear Pronunciation",
+      tip: "Spot-on articulation! Sound closely matches General American pronunciation."
+    };
+  }
+
+  if (!cleanHeard) {
+    return {
+      category: "omitted",
+      title: "Omitted Word",
+      tip: `Missed "${cleanTarget || targetWord}" — speak through the whole phrase without trailing off.`
+    };
+  }
+
+  const tPhonemes = segmentIpaPhonemes(targetIpa);
+  const hPhonemes = segmentIpaPhonemes(heardIpa);
+
+  if (score >= 85) {
+    return {
+      category: "good",
+      title: "Good Clarity",
+      tip: "Strong pronunciation! Keep your vowel quality and final consonant crisp."
+    };
+  }
+
+  const ops = alignPhonemes(tPhonemes, hPhonemes);
+
+  for (const op of ops) {
+    if (op.type === "sub" && (op.target === "θ" || op.target === "ð")) {
+      const isVoiceless = op.target === "θ";
+      if (["t", "d", "s", "z", "f", "v"].includes(op.heard)) {
+        return {
+          category: "th",
+          title: "TH Tongue Placement",
+          tip: isVoiceless
+            ? `Place your tongue lightly between your teeth for /θ/ instead of /${op.heard}/ (unvoiced air flow).`
+            : `Place your tongue lightly between your teeth and vibrate your voice for /ð/ instead of /${op.heard}/.`
+        };
+      }
+    }
+  }
+
+  for (const op of ops) {
+    if (op.type === "sub" && ((op.target === "ɹ" && op.heard === "ɫ") || (op.target === "ɫ" && op.heard === "ɹ"))) {
+      return {
+        category: "rl",
+        title: "/ɹ/ vs /ɫ/ Contrast",
+        tip: op.target === "ɹ"
+          ? "Curl or bunch your tongue back without touching the roof of your mouth for /ɹ/ instead of /ɫ/."
+          : "Touch your tongue tip firmly against the ridge behind your upper front teeth for /ɫ/ instead of /ɹ/."
+      };
+    }
+  }
+
+  const trailingOp = ops[ops.length - 1];
+  if (trailingOp && trailingOp.type === "del" && !VOWEL_PHONEMES.has(trailingOp.target)) {
+    return {
+      category: "ending",
+      title: "Missed Ending Sound",
+      tip: `Missed ending sound /${trailingOp.target}/ — release the final consonant clearly before pausing.`
+    };
+  }
+
+  if (
+    tPhonemes.length > 0 &&
+    hPhonemes.length > tPhonemes.length &&
+    !VOWEL_PHONEMES.has(tPhonemes[tPhonemes.length - 1]) &&
+    trailingOp &&
+    trailingOp.type === "ins" &&
+    VOWEL_PHONEMES.has(trailingOp.heard)
+  ) {
+    return {
+      category: "extra-syllable",
+      title: "Extra Ending Vowel",
+      tip: `Avoid adding an extra /${trailingOp.heard}/ vowel sound after the final /${tPhonemes[tPhonemes.length - 1]}/ consonant.`
+    };
+  }
+
+  for (const op of ops) {
+    if (op.type === "sub" && VOICING_PAIR_MAP.get(op.target) === op.heard) {
+      const voiceless = VOICELESS_ENDINGS.has(op.target);
+      return {
+        category: "voicing",
+        title: "Voicing Contrast",
+        tip: voiceless
+          ? `Keep /${op.target}/ unvoiced with a crisp burst of air rather than voicing /${op.heard}/.`
+          : `Engage your vocal cords for voiced /${op.target}/ instead of unvoiced /${op.heard}/.`
+      };
+    }
+  }
+
+  for (const op of ops) {
+    if (op.type === "sub" && VOWEL_PHONEMES.has(op.target) && VOWEL_PHONEMES.has(op.heard)) {
+      if ((op.target === "i" && op.heard === "ɪ") || (op.target === "ɪ" && op.heard === "i")) {
+        return {
+          category: "vowel",
+          title: "Tense vs Lax Vowel",
+          tip: op.target === "i"
+            ? "Stretch into a tense, bright /i/ (like 'sheep') instead of short relaxed /ɪ/ (like 'ship')."
+            : "Keep /ɪ/ short and relaxed (like 'ship') rather than stretching to /i/ (like 'sheep')."
+        };
+      }
+      if ((op.target === "æ" && op.heard === "ɛ") || (op.target === "ɛ" && op.heard === "æ")) {
+        return {
+          category: "vowel",
+          title: "Vowel Jaw Opening",
+          tip: op.target === "æ"
+            ? "Drop your jaw slightly wider for /æ/ (like 'bad') instead of /ɛ/ (like 'bed')."
+            : "Keep your jaw mid-relaxed for /ɛ/ (like 'bed') instead of wide /æ/ (like 'bad')."
+        };
+      }
+      return {
+        category: "vowel",
+        title: "Vowel Quality Shift",
+        tip: `Target the /${op.target}/ vowel sound instead of /${op.heard}/ — listen slowly and match mouth shape.`
+      };
+    }
+  }
+
+  const deletedSounds = ops.filter((o) => o.type === "del").map((o) => `/${o.target}/`);
+  if (deletedSounds.length > 0) {
+    return {
+      category: "omission",
+      title: "Dropped Sound",
+      tip: `Include the ${deletedSounds[0]} sound clearly inside "${cleanTarget}" — try listening at 0.7x speed.`
+    };
+  }
+
+  const firstSub = ops.find((o) => o.type === "sub");
+  if (firstSub) {
+    return {
+      category: "substitution",
+      title: "Sound Adjustment",
+      tip: `Aim for /${firstSub.target}/ instead of /${firstSub.heard}/ — compare Target and Heard IPA side by side.`
+    };
+  }
+
+  return {
+    category: "general",
+    title: "Rhythm & Clarity",
+    tip: `Listen slowly to "${cleanTarget}" and match each syllable stress cleanly.`
+  };
 }
 
 function splitParagraphSentences(paragraph) {
@@ -881,12 +1338,24 @@ function splitSentences(text) {
   return all;
 }
 
-function splitRawTokens(sentenceText) {
+export function splitRawTokens(sentenceText) {
   return stripInvisibleAndNormalizeSpaces(sentenceText)
     .replace(/(\u2014|\u2013|--+)/g, " $1 ")
     .trim()
     .split(/\s+/)
     .filter(Boolean);
+}
+
+export function extractWordsFromText(text) {
+  const tokens = splitRawTokens(text);
+  const out = [];
+  for (const tok of tokens) {
+    const clean = normalizeWordToken(tok);
+    if (clean) {
+      out.push(clean);
+    }
+  }
+  return out;
 }
 
 export function parsePassage(text, ipaDict = new IpaDictionary()) {
@@ -909,6 +1378,8 @@ export function parsePassage(text, ipaDict = new IpaDictionary()) {
         ipa,
         isPunctuation,
         score: null,
+        bestScore: null,
+        attempts: 0,
         status: "neutral",
         heard: "",
         heardIpa: ""
@@ -923,7 +1394,9 @@ export function parsePassage(text, ipaDict = new IpaDictionary()) {
       sentenceIdx,
       text: sentenceText,
       words,
-      accuracy: null
+      accuracy: null,
+      wpm: null,
+      longPauseCount: 0
     });
   }
   return parsed;
@@ -961,7 +1434,7 @@ function joinTokensIpa(tokens, ipaDict) {
 export function evaluateTokens(refWords, spokenText, ipaDict) {
   const activeRefWords = refWords.filter((w) => w && !w.isPunctuation && w.clean);
   if (activeRefWords.length === 0) {
-    return { wordResults: [], overallAccuracy: null };
+    return { wordResults: [], overallAccuracy: null, spokenWordCount: 0 };
   }
 
   const expandedRef = [];
@@ -985,7 +1458,7 @@ export function evaluateTokens(refWords, spokenText, ipaDict) {
       heard: "",
       heardIpa: ""
     }));
-    return { wordResults: emptyResults, overallAccuracy: 0 };
+    return { wordResults: emptyResults, overallAccuracy: 0, spokenWordCount: 0 };
   }
 
   const DEL_COST = 1.0;
@@ -1094,7 +1567,8 @@ export function evaluateTokens(refWords, spokenText, ipaDict) {
   });
 
   const overallAccuracy = Math.round(totalScore / activeRefWords.length);
-  return { wordResults, overallAccuracy };
+  const rawSpokenCount = splitRawTokens(spokenText).filter((t) => normalizeWordToken(t)).length;
+  return { wordResults, overallAccuracy, spokenWordCount: rawSpokenCount };
 }
 
 export function evaluateSingleWord(targetWord, spokenText, ipaDict) {

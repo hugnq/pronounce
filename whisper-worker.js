@@ -1,13 +1,17 @@
-import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3";
 
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-const MODEL_ID = "Xenova/whisper-tiny.en";
+const MODEL_IDS = Object.freeze({
+  tiny: "onnx-community/whisper-tiny.en",
+  base: "onnx-community/whisper-base.en"
+});
 
 const UNCONDITIONAL_HALLUCINATIONS = new Set([
   "",
   "thanks for watching",
+  "thank you for watching",
   "bye bye",
   "subtitles by",
   "mbc",
@@ -18,36 +22,121 @@ const UNCONDITIONAL_HALLUCINATIONS = new Set([
 
 let transcriber = null;
 let initPromise = null;
+let activeModelKey = "tiny";
+let activeBackend = "WASM Single-Thread";
 let taskQueue = Promise.resolve();
+let cancelWatermark = 0;
+const cancelledRequestIds = new Set();
 
-async function ensurePipeline() {
-  if (transcriber) {
+function configureWasmThreads() {
+  const isIsolated = Boolean(self.crossOriginIsolated);
+  const hw =
+    typeof navigator !== "undefined" && Number.isFinite(navigator.hardwareConcurrency)
+      ? navigator.hardwareConcurrency
+      : 2;
+  const numThreads = isIsolated ? Math.min(4, Math.max(2, hw)) : 1;
+  if (env.backends && env.backends.onnx && env.backends.onnx.wasm) {
+    env.backends.onnx.wasm.numThreads = numThreads;
+  }
+  return numThreads;
+}
+
+async function detectWebGpu() {
+  try {
+    if (typeof navigator === "undefined" || !("gpu" in navigator) || !navigator.gpu) {
+      return false;
+    }
+    const adapter = await navigator.gpu.requestAdapter();
+    return Boolean(adapter);
+  } catch {
+    return false;
+  }
+}
+
+function isRequestCancelled(requestId) {
+  if (typeof requestId !== "number") {
+    return false;
+  }
+  return requestId <= cancelWatermark || cancelledRequestIds.has(requestId);
+}
+
+function emitProgress(info) {
+  if (!info) return;
+  self.postMessage({
+    type: "PROGRESS",
+    status: info.status || "progress",
+    file: info.file || "",
+    progress: typeof info.progress === "number" ? info.progress : null,
+    loaded: typeof info.loaded === "number" ? info.loaded : null,
+    total: typeof info.total === "number" ? info.total : null
+  });
+}
+
+async function disposeCurrentPipeline() {
+  const prev = transcriber;
+  transcriber = null;
+  initPromise = null;
+  if (prev && typeof prev.dispose === "function") {
+    try {
+      await prev.dispose();
+    } catch {
+      return;
+    }
+  }
+}
+
+async function ensurePipeline(requestedModelKey = activeModelKey) {
+  const targetKey = Object.hasOwn(MODEL_IDS, requestedModelKey) ? requestedModelKey : "tiny";
+  if (transcriber && activeModelKey === targetKey) {
     return transcriber;
   }
-  if (!initPromise) {
-    initPromise = pipeline("automatic-speech-recognition", MODEL_ID, {
-      quantized: true,
-      progress_callback: (info) => {
-        if (!info) return;
-        self.postMessage({
-          type: "PROGRESS",
-          status: info.status || "progress",
-          file: info.file || "",
-          progress: typeof info.progress === "number" ? info.progress : null,
-          loaded: typeof info.loaded === "number" ? info.loaded : null,
-          total: typeof info.total === "number" ? info.total : null
-        });
-      }
-    })
-      .then((loaded) => {
-        transcriber = loaded;
-        return loaded;
-      })
-      .catch((err) => {
-        initPromise = null;
-        throw err;
-      });
+
+  if (transcriber && activeModelKey !== targetKey) {
+    await disposeCurrentPipeline();
   }
+
+  if (initPromise && activeModelKey === targetKey) {
+    return initPromise;
+  }
+
+  activeModelKey = targetKey;
+  const modelId = MODEL_IDS[targetKey];
+  const wasmThreads = configureWasmThreads();
+
+  initPromise = (async () => {
+    const webgpuAvailable = await detectWebGpu();
+    if (webgpuAvailable) {
+      try {
+        const gpuPipe = await pipeline("automatic-speech-recognition", modelId, {
+          device: "webgpu",
+          dtype: {
+            encoder_model: "fp32",
+            decoder_model_merged: "q4"
+          },
+          progress_callback: emitProgress
+        });
+        transcriber = gpuPipe;
+        activeBackend = "WebGPU";
+        return gpuPipe;
+      } catch {
+        emitProgress({ status: "initiate", file: "WASM fallback", progress: 0 });
+      }
+    }
+
+    const wasmPipe = await pipeline("automatic-speech-recognition", modelId, {
+      device: "wasm",
+      dtype: "q8",
+      progress_callback: emitProgress
+    });
+    transcriber = wasmPipe;
+    activeBackend = wasmThreads > 1 ? "WASM Multi-Thread" : "WASM Single-Thread";
+    return wasmPipe;
+  })().catch((err) => {
+    initPromise = null;
+    transcriber = null;
+    throw err;
+  });
+
   return initPromise;
 }
 
@@ -102,10 +191,15 @@ function sanitizeTranscript(rawText, expectedWords) {
   return stripped;
 }
 
-async function handleInit() {
+async function handleInit(modelKey) {
   try {
-    await ensurePipeline();
-    self.postMessage({ type: "READY" });
+    await ensurePipeline(modelKey);
+    self.postMessage({
+      type: "READY",
+      backend: activeBackend,
+      modelKey: activeModelKey,
+      modelId: MODEL_IDS[activeModelKey]
+    });
   } catch (err) {
     self.postMessage({
       type: "ERROR",
@@ -117,10 +211,21 @@ async function handleInit() {
 
 async function handleTranscribe({ requestId, float32Audio, mode, expectedWords }) {
   try {
+    if (isRequestCancelled(requestId)) {
+      cancelledRequestIds.delete(requestId);
+      return;
+    }
+
     if (!float32Audio || float32Audio.length === 0) {
       throw new Error("Audio buffer is empty.");
     }
-    const asr = await ensurePipeline();
+
+    const asr = await ensurePipeline(activeModelKey);
+    if (isRequestCancelled(requestId)) {
+      cancelledRequestIds.delete(requestId);
+      return;
+    }
+
     const audio = float32Audio instanceof Float32Array
       ? float32Audio
       : new Float32Array(float32Audio);
@@ -131,9 +236,15 @@ async function handleTranscribe({ requestId, float32Audio, mode, expectedWords }
 
     const t0 = performance.now();
     const output = await asr(audio, options);
+    if (isRequestCancelled(requestId)) {
+      cancelledRequestIds.delete(requestId);
+      return;
+    }
+
     const rawText = typeof output === "string" ? output : output?.text || "";
     const text = sanitizeTranscript(rawText, expectedWords);
 
+    cancelledRequestIds.delete(requestId);
     self.postMessage({
       type: "RESULT",
       requestId,
@@ -141,6 +252,10 @@ async function handleTranscribe({ requestId, float32Audio, mode, expectedWords }
       elapsedMs: Math.round(performance.now() - t0)
     });
   } catch (err) {
+    if (isRequestCancelled(requestId)) {
+      cancelledRequestIds.delete(requestId);
+      return;
+    }
     self.postMessage({
       type: "ERROR",
       requestId,
@@ -180,8 +295,26 @@ self.addEventListener("message", (event) => {
     return;
   }
 
+  if (data.type === "CANCEL") {
+    if (typeof data.requestId === "number") {
+      cancelledRequestIds.add(data.requestId);
+    }
+    return;
+  }
+
+  if (data.type === "CANCEL_ALL") {
+    if (typeof data.upToRequestId === "number") {
+      cancelWatermark = Math.max(cancelWatermark, data.upToRequestId);
+    }
+    return;
+  }
+
   if (data.type === "INIT") {
-    taskQueue = taskQueue.then(() => handleInit(), () => handleInit());
+    const modelKey = data.modelKey || "tiny";
+    taskQueue = taskQueue.then(
+      () => handleInit(modelKey),
+      () => handleInit(modelKey)
+    );
     return;
   }
 
