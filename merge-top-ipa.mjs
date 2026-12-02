@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
 
 const SOURCE_URLS = [
@@ -93,12 +94,22 @@ function normalizeGaIpa(rawIpa) {
   return `/${core}/`;
 }
 
-function ingestJsonEntries(obj, merged) {
+export function normalizeDictKey(rawKey) {
+  return String(rawKey || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^[^a-z0-9']+|[^a-z0-9]+$/g, "");
+}
+
+export function ingestJsonEntries(obj, merged) {
   if (!obj || typeof obj !== "object") return;
   for (const [rawKey, rawVal] of Object.entries(obj)) {
     if (typeof rawVal === "string" && rawVal.trim()) {
-      const key = rawKey.trim().toLowerCase();
-      if (key && !merged.has(key)) {
+      const trimmedRaw = rawKey.trim().toLowerCase();
+      const key = normalizeDictKey(trimmedRaw);
+      if (!key) continue;
+      const isDottedAbbrev = trimmedRaw.endsWith(".") && key.includes(".");
+      if (!merged.has(key) || isDottedAbbrev) {
         merged.set(key, normalizeGaIpa(rawVal));
       }
     } else if (rawVal && typeof rawVal === "object" && !Array.isArray(rawVal)) {
@@ -161,7 +172,7 @@ function ingestFrequencyText(text, merged, selected, limit) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const spaceIdx = trimmed.search(/\s/);
-    const word = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+    const word = normalizeDictKey(spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx));
     if (!word || selected.has(word)) continue;
     if (merged.has(word)) {
       selected.set(word, merged.get(word));
@@ -227,8 +238,8 @@ async function main() {
   let pinnedCount = 0;
   for (const rawPin of PINNED_WORDS) {
     if (selected.size >= limit) break;
-    const key = rawPin.trim().toLowerCase();
-    if (merged.has(key) && !selected.has(key)) {
+    const key = normalizeDictKey(rawPin);
+    if (key && merged.has(key) && !selected.has(key)) {
       selected.set(key, merged.get(key));
       pinnedCount += 1;
     }
@@ -292,4 +303,6 @@ async function main() {
   );
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  main();
+}

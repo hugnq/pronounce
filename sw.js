@@ -1,6 +1,7 @@
-const APP_CACHE = "speakclear-app-v7";
+const APP_CACHE = "speakclear-app-v8";
 const DICT_CACHE = "speakclear-dict-misc-v1";
 const CDN_CACHE = "speakclear-cdn-v2";
+const DICT_URL = "./dict/_misc.json";
 
 const LOCAL_PRECACHE = [
   "./",
@@ -14,21 +15,31 @@ const LOCAL_PRECACHE = [
   "./youtube-shadowing.js",
   "./audio-processor.js",
   "./whisper-worker.js",
-  "./scoring-engine.js"
+  "./scoring-engine.js",
+  DICT_URL
 ];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(APP_CACHE)
-      .then((cache) =>
-        Promise.all(
-          LOCAL_PRECACHE.map((url) =>
-            cache.add(new Request(url, { cache: "reload" }))
-          )
+    (async () => {
+      const appCache = await caches.open(APP_CACHE);
+      const coreUrls = LOCAL_PRECACHE.filter((u) => u !== DICT_URL);
+      await Promise.all(
+        coreUrls.map((url) =>
+          appCache.add(new Request(url, { cache: "reload" }))
         )
-      )
-      .then(() => self.skipWaiting())
+      );
+      try {
+        const dictCache = await caches.open(DICT_CACHE);
+        const existingDict = await dictCache.match(DICT_URL);
+        if (!existingDict) {
+          await dictCache.add(new Request(DICT_URL, { cache: "reload" }));
+        }
+      } catch {
+        void 0;
+      }
+      await self.skipWaiting();
+    })()
   );
 });
 
@@ -122,7 +133,7 @@ function withIsolationHeaders(response, { includeCoop = true } = {}) {
 
 async function cacheFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
+  const cached = (await cache.match(request)) || (await caches.match(request));
   if (cached) {
     return cached;
   }
@@ -154,29 +165,26 @@ async function networkFirstHtml(request) {
   }
 }
 
-async function staleWhileRevalidate(request, cacheName, event) {
+async function networkFirstAsset(request, cacheName) {
   const cache = await caches.open(cacheName);
-  const cached = await cache.match(request);
-
-  const networkPromise = fetch(request)
-    .then(async (response) => {
-      if (response && response.ok) {
-        await cache.put(request, response.clone());
-      }
-      return response;
-    })
-    .catch(() => null);
-
-  if (cached) {
-    event.waitUntil(networkPromise);
-    return withIsolationHeaders(cached, { includeCoop: false });
+  try {
+    const response = await fetch(request, { cache: "no-cache" });
+    if (response && response.ok) {
+      await cache.put(request, response.clone());
+      return withIsolationHeaders(response, { includeCoop: false });
+    }
+    const cached = await cache.match(request);
+    if (cached) {
+      return withIsolationHeaders(cached, { includeCoop: false });
+    }
+    return withIsolationHeaders(response, { includeCoop: false });
+  } catch (err) {
+    const cached = await cache.match(request);
+    if (cached) {
+      return withIsolationHeaders(cached, { includeCoop: false });
+    }
+    throw err;
   }
-
-  const networkResponse = await networkPromise;
-  if (networkResponse) {
-    return withIsolationHeaders(networkResponse, { includeCoop: false });
-  }
-  throw new Error("Offline and resource is not cached.");
 }
 
 self.addEventListener("fetch", (event) => {
@@ -212,7 +220,7 @@ self.addEventListener("fetch", (event) => {
       event.respondWith(networkFirstHtml(request));
       return;
     }
-    event.respondWith(staleWhileRevalidate(request, APP_CACHE, event));
+    event.respondWith(networkFirstAsset(request, APP_CACHE));
     return;
   }
 

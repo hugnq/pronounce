@@ -501,13 +501,29 @@ export class WaveformRenderer {
     this.canvas = canvas;
     this.barCount = barCount;
     this.smoothed = new Float32Array(barCount);
+    this._baseCssWidth = Number(canvas?.getAttribute("width")) || canvas?.width || 160;
+    this._baseCssHeight = Number(canvas?.getAttribute("height")) || canvas?.height || 28;
   }
 
   draw(freqData, level = 0, { darkSurface = false } = {}) {
     if (!this.canvas) return;
     const ctx = this.canvas.getContext("2d");
     if (!ctx) return;
-    const { width, height } = this.canvas;
+
+    const cssWidth = this.canvas.clientWidth > 0 ? this.canvas.clientWidth : this._baseCssWidth;
+    const cssHeight = this.canvas.clientHeight > 0 ? this.canvas.clientHeight : this._baseCssHeight;
+    const dpr = typeof window !== "undefined" ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
+    const targetW = Math.max(1, Math.round(cssWidth * dpr));
+    const targetH = Math.max(1, Math.round(cssHeight * dpr));
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const width = cssWidth;
+    const height = cssHeight;
     ctx.clearRect(0, 0, width, height);
 
     ctx.fillStyle = darkSurface ? "#1e293b" : (document.documentElement.dataset.theme === "dark" ? "#1e293b" : "#e2e8f0");

@@ -694,11 +694,12 @@ const YT_ERROR_MESSAGES = Object.freeze({
 });
 
 export class YouTubeSegmentPlayer {
-  constructor({ hostEl, ownerId, mediaArbitrator, onSegmentEnd = null, onStateChange = null, onError = null }) {
+  constructor({ hostEl, ownerId, mediaArbitrator, onSegmentEnd = null, onSegmentCancel = null, onStateChange = null, onError = null }) {
     this.hostEl = hostEl;
     this.ownerId = ownerId;
     this.mediaArbitrator = mediaArbitrator;
     this.onSegmentEnd = onSegmentEnd;
+    this.onSegmentCancel = onSegmentCancel;
     this.onStateChange = onStateChange;
     this.onError = onError;
 
@@ -709,6 +710,8 @@ export class YouTubeSegmentPlayer {
     this._segmentToken = 0;
     this._pollTimer = 0;
     this._loopTimer = 0;
+    this._internalPause = false;
+    this._internalPauseTimer = 0;
     this._activeSegment = null;
     this._lastSegment = null;
     this._destroyed = false;
@@ -735,9 +738,18 @@ export class YouTubeSegmentPlayer {
 
   _safePauseVideo() {
     if (this._player && this._ready && typeof this._player.pauseVideo === "function") {
+      if (this._internalPauseTimer) {
+        clearTimeout(this._internalPauseTimer);
+      }
+      this._internalPause = true;
+      this._internalPauseTimer = setTimeout(() => {
+        this._internalPause = false;
+        this._internalPauseTimer = 0;
+      }, 250);
       try {
         this._player.pauseVideo();
       } catch {
+        this._internalPause = false;
         return;
       }
     }
@@ -889,10 +901,16 @@ export class YouTubeSegmentPlayer {
   _handleStateChange(event) {
     const state = event?.data;
     const playingState = window.YT?.PlayerState?.PLAYING ?? 1;
+    const pausedState = window.YT?.PlayerState?.PAUSED ?? 2;
     const endedState = window.YT?.PlayerState?.ENDED ?? 0;
 
     const seg = this._activeSegment;
     if (state === playingState) {
+      if (this._internalPauseTimer) {
+        clearTimeout(this._internalPauseTimer);
+        this._internalPauseTimer = 0;
+      }
+      this._internalPause = false;
       if (seg && seg.token === this._segmentToken) {
         this._applyRate(seg.rate);
         if (seg.playingSinceMs === 0) {
@@ -900,6 +918,23 @@ export class YouTubeSegmentPlayer {
         }
       } else if (this.mediaArbitrator && this.ownerId) {
         this.mediaArbitrator.claim(this.ownerId);
+      }
+    } else if (
+      state === pausedState &&
+      !this._internalPause &&
+      seg &&
+      seg.token === this._segmentToken &&
+      seg.playingSinceMs > 0
+    ) {
+      const token = seg.token;
+      this._segmentToken += 1;
+      this._clearTimers();
+      this._activeSegment = null;
+      if (typeof this.onSegmentCancel === "function") {
+        this.onSegmentCancel({ token });
+      }
+      if (typeof this.onSegmentEnd === "function") {
+        this.onSegmentEnd({ token, cancelled: true });
       }
     } else if (state === endedState && seg && seg.token === this._segmentToken) {
       this._clearTimers();
@@ -928,6 +963,11 @@ export class YouTubeSegmentPlayer {
     this._segmentToken += 1;
     const token = this._segmentToken;
     this._clearTimers();
+    if (this._internalPauseTimer) {
+      clearTimeout(this._internalPauseTimer);
+      this._internalPauseTimer = 0;
+    }
+    this._internalPause = false;
 
     if (this.mediaArbitrator && this.ownerId) {
       this.mediaArbitrator.claim(this.ownerId);
@@ -1027,6 +1067,35 @@ export class YouTubeSegmentPlayer {
     });
   }
 
+  updateActiveSegment({ startSec, endSec, loop } = {}) {
+    const targets = [];
+    if (this._activeSegment) targets.push(this._activeSegment);
+    if (this._lastSegment && this._lastSegment !== this._activeSegment) {
+      targets.push(this._lastSegment);
+    }
+    for (const seg of targets) {
+      if (startSec !== undefined && Number.isFinite(Number(startSec))) {
+        seg.startSec = Math.max(0, Number(startSec));
+      }
+      if (endSec !== undefined && Number.isFinite(Number(endSec))) {
+        seg.endSec = Math.max(seg.startSec + 0.3, Number(endSec));
+      } else if (seg.endSec < seg.startSec + 0.3) {
+        seg.endSec = seg.startSec + 0.3;
+      }
+      if (typeof loop === "boolean") {
+        seg.loop = loop;
+        if (!loop && this._loopTimer && seg === this._activeSegment) {
+          clearTimeout(this._loopTimer);
+          this._loopTimer = 0;
+          this._activeSegment = null;
+          if (typeof this.onSegmentEnd === "function") {
+            this.onSegmentEnd({ token: seg.token });
+          }
+        }
+      }
+    }
+  }
+
   pause() {
     this._segmentToken += 1;
     this._clearTimers();
@@ -1053,6 +1122,11 @@ export class YouTubeSegmentPlayer {
   destroy() {
     this._destroyed = true;
     this.pause();
+    if (this._internalPauseTimer) {
+      clearTimeout(this._internalPauseTimer);
+      this._internalPauseTimer = 0;
+    }
+    this._internalPause = false;
     if (this.mediaArbitrator && this.ownerId) {
       this.mediaArbitrator.unregister(this.ownerId);
     }

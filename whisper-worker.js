@@ -289,6 +289,19 @@ self.addEventListener("messageerror", () => {
   });
 });
 
+function pruneCancelledRequestIds(maxSize = 128) {
+  for (const id of cancelledRequestIds) {
+    if (id <= cancelWatermark) {
+      cancelledRequestIds.delete(id);
+    }
+  }
+  while (cancelledRequestIds.size > maxSize) {
+    const oldest = cancelledRequestIds.values().next();
+    if (oldest.done) break;
+    cancelledRequestIds.delete(oldest.value);
+  }
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data;
   if (!data || !data.type) {
@@ -297,7 +310,10 @@ self.addEventListener("message", (event) => {
 
   if (data.type === "CANCEL") {
     if (typeof data.requestId === "number") {
-      cancelledRequestIds.add(data.requestId);
+      if (data.requestId > cancelWatermark) {
+        cancelledRequestIds.add(data.requestId);
+      }
+      pruneCancelledRequestIds();
     }
     return;
   }
@@ -305,6 +321,7 @@ self.addEventListener("message", (event) => {
   if (data.type === "CANCEL_ALL") {
     if (typeof data.upToRequestId === "number") {
       cancelWatermark = Math.max(cancelWatermark, data.upToRequestId);
+      pruneCancelledRequestIds();
     }
     return;
   }

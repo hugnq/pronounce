@@ -11,7 +11,8 @@ import {
   evaluateTokens,
   expandWordToken,
   generatePhonemeCoaching,
-  parsePassage
+  parsePassage,
+  segmentIpaPhonemes
 } from "./scoring-engine.js";
 import {
   APP_STATE,
@@ -42,6 +43,80 @@ const PRONOUNCE_SUBMODE_KEY = "speakclear_pronounce_submode_v1";
 const TP_FONT_MIN = 20;
 const TP_FONT_MAX = 48;
 const TP_FONT_STEP = 2;
+
+const COMMON_HIGH_FREQ_WORDS = new Set([
+  "about", "after", "again", "all", "also", "always", "and", "another", "any",
+  "around", "because", "been", "before", "being", "between", "both", "but",
+  "could", "doing", "down", "during", "each", "even", "every", "everyone",
+  "everyone's", "first", "for", "from", "going", "good", "great", "had",
+  "has", "have", "having", "her", "here", "him", "his", "how", "into",
+  "its", "just", "know", "like", "little", "long", "made", "make", "many",
+  "may", "more", "most", "much", "must", "never", "now", "off",
+  "only", "other", "our", "out", "over", "own", "people", "really", "right",
+  "said", "same", "see", "she", "should", "since", "some", "something",
+  "still", "such", "take", "than", "that", "the", "their", "them", "then",
+  "there", "these", "they", "thing", "things", "this", "those", "time",
+  "today", "too", "under", "until", "very", "want", "was", "water", "way",
+  "well", "were", "what", "when", "where", "which", "while", "who", "will",
+  "with", "work", "would", "year", "years", "you", "your"
+]);
+
+const TRICKY_PHONEME_WEIGHTS = new Map([
+  ["θ", 20],
+  ["ð", 18],
+  ["ɝ", 16],
+  ["ŋ", 14],
+  ["ʒ", 20],
+  ["dʒ", 16],
+  ["tʃ", 16]
+]);
+
+const VOWEL_PHONEME_SET = new Set([
+  "i", "ɪ", "eɪ", "ɛ", "æ", "ɑ", "ɔ", "oʊ", "ʊ", "u", "ə", "ɝ", "aɪ", "aʊ", "ɔɪ", "e", "o", "a"
+]);
+
+function scoreTrickyWordDifficulty(cleanWord, ipa) {
+  const w = String(cleanWord || "").toLowerCase();
+  if (!w || w.length < 4 || COMMON_HIGH_FREQ_WORDS.has(w)) {
+    return 0;
+  }
+  const phonemes = segmentIpaPhonemes(ipa || "");
+  let score = 0;
+  let clusterLen = 0;
+  let clusterBonus = 0;
+
+  for (const ph of phonemes) {
+    const wgt = TRICKY_PHONEME_WEIGHTS.get(ph);
+    if (wgt) {
+      score += wgt;
+    }
+    if (VOWEL_PHONEME_SET.has(ph)) {
+      clusterLen = 0;
+    } else {
+      clusterLen += 1;
+      if (clusterLen === 2) {
+        clusterBonus += 12;
+      } else if (clusterLen >= 3) {
+        clusterBonus += 10;
+      }
+    }
+  }
+  score += clusterBonus;
+
+  const lettersLen = w.replace(/[^a-z]/g, "").length;
+  const discrepancy = Math.max(0, lettersLen - phonemes.length);
+  if (discrepancy >= 2) {
+    score += discrepancy * 8;
+  } else if (discrepancy === 1 && lettersLen >= 5) {
+    score += 5;
+  }
+
+  if (lettersLen >= 6) {
+    score += 10 + Math.min(18, (lettersLen - 6) * 3);
+  }
+
+  return score;
+}
 
 function getDefaultTpFontSize() {
   return typeof window !== "undefined" && window.innerWidth <= 680 ? 22 : 32;
@@ -101,6 +176,8 @@ function registerServiceWorkerWithCoopGuard() {
 
 function main() {
   const els = {
+    appHeader: document.querySelector(".app-header"),
+    mainContent: document.querySelector(".main-content"),
     confettiCanvas: document.getElementById("confetti-canvas"),
     protocolWarning: document.getElementById("protocol-warning"),
     tabBtnPronounce: document.getElementById("tab-btn-pronounce"),
@@ -429,7 +506,7 @@ function main() {
   let sentences = [];
   let analyzedText = "";
   let fullAudioUrl = null;
-  let fullFluency = { wpm: null, longPauseCount: 0 };
+  let fullFluency = { wpm: null, longPauseCount: 0, isLatest: false };
   const sentenceAudioUrls = new Map();
   const wordAudioUrls = new Map();
 
@@ -533,10 +610,11 @@ function main() {
   }
 
   function syncBodyScrollLock() {
-    document.body.classList.toggle(
-      "overlay-open",
-      modalState.open || focusState.open || settingsOpen || shareOpen
-    );
+    const anyOverlayOpen = modalState.open || focusState.open || settingsOpen || shareOpen;
+    document.body.classList.toggle("overlay-open", anyOverlayOpen);
+    if (els.appHeader) els.appHeader.inert = anyOverlayOpen;
+    if (els.mainContent) els.mainContent.inert = anyOverlayOpen;
+    if (els.mobileDock) els.mobileDock.inert = anyOverlayOpen;
   }
 
   function showBanner(message, variant = "warning") {
@@ -726,8 +804,14 @@ function main() {
           const cls = classifyScore(word.score);
           if (cls === "correct") {
             goodCount += 1;
-            if (word.clean.length >= 5) {
-              nailedTricky.push({ word: word.clean, ipa: word.ipa, score: word.score });
+            const difficulty = scoreTrickyWordDifficulty(word.clean, word.ipa);
+            if (difficulty > 0) {
+              nailedTricky.push({
+                word: word.clean,
+                ipa: word.ipa,
+                score: word.score,
+                difficulty
+              });
             }
           } else if (cls === "minor") {
             minorCount += 1;
@@ -741,18 +825,21 @@ function main() {
 
     const globalAcc = totalEvaluated > 0 ? Math.round(totalScore / totalEvaluated) : null;
 
-    let displayWpm = fullFluency.wpm;
-    let displayPauses = fullFluency.longPauseCount;
-    if (!Number.isFinite(displayWpm) || displayWpm <= 0) {
-      const sentenceWpms = sentences
-        .map((s) => s.wpm)
-        .filter((val) => Number.isFinite(val) && val > 0);
-      if (sentenceWpms.length > 0) {
-        displayWpm = Math.round(sentenceWpms.reduce((a, b) => a + b, 0) / sentenceWpms.length);
-        displayPauses = sentences.reduce((acc, s) => acc + (s.longPauseCount || 0), 0);
-      } else {
-        displayWpm = null;
-      }
+    const sentenceWpms = sentences
+      .map((s) => s.wpm)
+      .filter((val) => Number.isFinite(val) && val > 0);
+    let displayWpm = null;
+    let displayPauses = 0;
+
+    if (fullFluency.isLatest && Number.isFinite(fullFluency.wpm) && fullFluency.wpm > 0) {
+      displayWpm = fullFluency.wpm;
+      displayPauses = fullFluency.longPauseCount || 0;
+    } else if (sentenceWpms.length > 0) {
+      displayWpm = Math.round(sentenceWpms.reduce((a, b) => a + b, 0) / sentenceWpms.length);
+      displayPauses = sentences.reduce((acc, s) => acc + (s.longPauseCount || 0), 0);
+    } else if (Number.isFinite(fullFluency.wpm) && fullFluency.wpm > 0) {
+      displayWpm = fullFluency.wpm;
+      displayPauses = fullFluency.longPauseCount || 0;
     }
 
     return {
@@ -1580,9 +1667,18 @@ function main() {
     const parsed = parsePassage(cleanText, ipaDict);
 
     if (preserved && Array.isArray(preserved.sentences) && preserved.sentences.length === parsed.length) {
+      const restoredWpm = preserved.fullFluency?.wpm ?? null;
+      const hasSavedSentenceWpms = preserved.sentences.some(
+        (s) => Number.isFinite(s?.wpm) && s.wpm > 0
+      );
+      const isLatest =
+        typeof preserved.fullFluency?.isLatest === "boolean"
+          ? preserved.fullFluency.isLatest
+          : Number.isFinite(restoredWpm) && restoredWpm > 0 && !hasSavedSentenceWpms;
       fullFluency = {
-        wpm: preserved.fullFluency?.wpm ?? null,
-        longPauseCount: preserved.fullFluency?.longPauseCount ?? 0
+        wpm: restoredWpm,
+        longPauseCount: preserved.fullFluency?.longPauseCount ?? 0,
+        isLatest
       };
       for (let s = 0; s < parsed.length; s++) {
         const savedSentence = preserved.sentences[s];
@@ -1607,7 +1703,7 @@ function main() {
         }
       }
     } else {
-      fullFluency = { wpm: null, longPauseCount: 0 };
+      fullFluency = { wpm: null, longPauseCount: 0, isLatest: false };
     }
 
     sentences = parsed;
@@ -1859,6 +1955,9 @@ function main() {
     },
     onRecovering: (label) => {
       modelReady = false;
+      if (appState === APP_STATE.IDLE) {
+        appState = APP_STATE.MODEL_LOADING;
+      }
       els.modelStatusPanel.classList.remove("status-ready", "status-error");
       els.modelStatusPanel.classList.add("status-loading");
       els.modelStatusDot.classList.remove("dot-ready", "dot-error");
@@ -2077,7 +2176,8 @@ function main() {
           : null;
       fullFluency = {
         wpm,
-        longPauseCount: captured.longPauseCount || 0
+        longPauseCount: captured.longPauseCount || 0,
+        isLatest: true
       };
 
       recalculateScores();
@@ -2252,6 +2352,7 @@ function main() {
           ? Math.round((evaluation.spokenWordCount / captured.activeSpeechDurationSec) * 60)
           : null;
       sentence.longPauseCount = captured.longPauseCount || 0;
+      fullFluency.isLatest = false;
 
       recalculateScores();
       scheduleSaveSession();
@@ -2607,7 +2708,10 @@ function main() {
     const uniqueNailed = [];
     const seen = new Set();
     const sortedTricky = [...summary.nailedTricky].sort(
-      (a, b) => b.score - a.score || b.word.length - a.word.length
+      (a, b) =>
+        (b.difficulty - a.difficulty) ||
+        (b.score - a.score) ||
+        (b.word.length - a.word.length)
     );
     for (const item of sortedTricky) {
       if (!seen.has(item.word)) {
@@ -2741,6 +2845,10 @@ function main() {
     if (nextKey === settings.modelKey) return;
     settings.modelKey = nextKey;
     saveSettings();
+    modelReady = false;
+    appState = APP_STATE.MODEL_LOADING;
+    syncControls();
+    notifyModelStateListeners({ state: "recovering", label: "Switching model..." });
     mediaArbitrator.stopAll();
     await abortOngoingWork();
     whisper.switchModel(nextKey);
@@ -3018,6 +3126,11 @@ function main() {
   els.fsSentenceWords.addEventListener("click", (event) => {
     const btn = event.target.closest(".fs-word-btn");
     if (!btn) return;
+    if (focusState.shadowActive) {
+      cancelShadowCountdown();
+      speech.stop();
+      syncFocusStudioUI();
+    }
     const wIdx = Number(btn.dataset.wordIdx);
     openFocusWordDrawer(wIdx);
   });

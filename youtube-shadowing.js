@@ -303,11 +303,18 @@ export function createYouTubeShadowingController(ctx) {
     hostEl: els.playerHost,
     ownerId: "yts-youtube",
     mediaArbitrator: ctx.mediaArbitrator,
-    onSegmentEnd: ({ token }) => {
+    onSegmentEnd: ({ token, cancelled = false }) => {
       if (segmentEndWaiter && segmentEndWaiter.ytToken === token) {
         const resolve = segmentEndWaiter.resolve;
         segmentEndWaiter = null;
-        resolve(true);
+        resolve(!cancelled);
+      }
+      if (cancelled && (shadowActive || compareActive)) {
+        shadowFlowToken += 1;
+        shadowActive = false;
+        compareActive = false;
+        els.shadowBanner.hidden = true;
+        syncControls();
       }
     },
     onError: ({ message }) => {
@@ -401,6 +408,14 @@ export function createYouTubeShadowingController(ctx) {
       opt.textContent = sample.title;
       els.presetSelect.appendChild(opt);
     }
+  }
+
+  function syncPresetSelect() {
+    const trimmed = state.rawTranscript.trim();
+    const match = YOUTUBE_SAMPLE_LESSONS.find(
+      (s) => extractYouTubeVideoId(s.url) === state.videoId && s.transcript.trim() === trimmed
+    );
+    els.presetSelect.value = match ? match.id : "";
   }
 
   function syncProxyButtonState() {
@@ -932,6 +947,11 @@ export function createYouTubeShadowingController(ctx) {
 
       const clipFinished = await playClipAndAwaitEnd(sentence, 1.0);
       if (!clipFinished || flowToken !== shadowFlowToken || !isVisible) {
+        if (flowToken === shadowFlowToken && shadowActive) {
+          shadowActive = false;
+          els.shadowBanner.hidden = true;
+          syncControls();
+        }
         return;
       }
 
@@ -982,7 +1002,13 @@ export function createYouTubeShadowingController(ctx) {
       if (flowToken !== shadowFlowToken || !isVisible) return;
 
       const clipDone = await playClipAndAwaitEnd(sentence, 1.0);
-      if (!clipDone || flowToken !== shadowFlowToken || !isVisible) return;
+      if (!clipDone || flowToken !== shadowFlowToken || !isVisible) {
+        if (flowToken === shadowFlowToken && compareActive) {
+          compareActive = false;
+          syncControls();
+        }
+        return;
+      }
 
       await new Promise((resolve) => setTimeout(resolve, 180));
       if (flowToken !== shadowFlowToken || !isVisible) return;
@@ -1053,6 +1079,7 @@ export function createYouTubeShadowingController(ctx) {
       : 0;
 
     renderAll();
+    syncPresetSelect();
     scheduleSave();
 
     if (isVisible) {
@@ -1141,6 +1168,7 @@ export function createYouTubeShadowingController(ctx) {
     const active = state.sentences[state.currentIdx];
     if (!active) return;
     active.playStartSec = Math.max(0, round2(active.playStartSec - 0.5));
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncControls();
     scheduleSave();
   });
@@ -1149,6 +1177,7 @@ export function createYouTubeShadowingController(ctx) {
     const active = state.sentences[state.currentIdx];
     if (!active) return;
     active.playEndSec = round2(active.playEndSec + 0.5);
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncControls();
     scheduleSave();
   });
@@ -1158,6 +1187,7 @@ export function createYouTubeShadowingController(ctx) {
     if (!active) return;
     active.playStartSec = Math.max(0, round2(active.startSec - 0.15));
     active.playEndSec = round2(active.endSec + 0.25);
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncControls();
     scheduleSave();
   });
@@ -1269,6 +1299,7 @@ export function createYouTubeShadowingController(ctx) {
       els.urlInput.value = state.videoUrl;
       els.transcriptInput.value = state.rawTranscript;
     }
+    syncPresetSelect();
   }
 
   populatePresets();

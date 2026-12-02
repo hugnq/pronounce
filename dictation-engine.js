@@ -552,13 +552,30 @@ export function getConfusableDistractors(targetWord, ipaDict, count = 3, exclude
   if (ipaDict && ipaDict.dict) {
     const firstChar = w[0];
     const len = w.length;
-    const pool = [];
+    const allMatches = [];
     for (const key in ipaDict.dict) {
       if (key.length < 2 || key[0] !== firstChar) continue;
       if (Math.abs(key.length - len) > 1) continue;
       if (seen.has(key) || !/^[a-z']+$/.test(key)) continue;
-      pool.push(key);
-      if (pool.length >= 120) break;
+      allMatches.push(key);
+    }
+
+    let pool = allMatches;
+    if (allMatches.length > 240) {
+      const sampleSet = new Set();
+      const step = allMatches.length / 160;
+      for (let i = 0; i < 160; i++) {
+        sampleSet.add(allMatches[Math.floor(i * step)]);
+      }
+      const prefix2 = w.slice(0, 2);
+      const suffix2 = w.slice(-2);
+      for (let i = 0; i < allMatches.length && sampleSet.size < 320; i++) {
+        const k = allMatches[i];
+        if ((prefix2.length === 2 && k.startsWith(prefix2)) || (suffix2.length === 2 && k.endsWith(suffix2))) {
+          sampleSet.add(k);
+        }
+      }
+      pool = [...sampleSet];
     }
 
     const scoredPool = pool.map((cand) => {
@@ -906,6 +923,16 @@ function makeFallbackEndingMutation(word) {
   return `${w.slice(0, -1)}e`;
 }
 
+function isNonHomophoneCandidate(targetClean, candClean, ipaDict) {
+  const target = normalizeWordToken(targetClean);
+  const cand = normalizeWordToken(candClean);
+  if (!target || !cand || cand === target) return false;
+  if (ipaDict && computeWordScore(target, cand, ipaDict) === 100) {
+    return false;
+  }
+  return true;
+}
+
 export function generateSpotMistakeExercise(sentence, ipaDict, { seedOffset = 0 } = {}) {
   const activeWords = sentence.words.filter((w) => !w.isPunctuation && w.clean);
   const rng = createSeededRng(`spot|${sentence.sentenceIdx}|${sentence.text}|${seedOffset}`);
@@ -924,19 +951,23 @@ export function generateSpotMistakeExercise(sentence, ipaDict, { seedOffset = 0 
     let replacement = null;
     let priority = 1;
 
-    const paired = CONFUSABLE_PAIRS.get(w.clean);
-    if (paired && paired.length > 0) {
+    const paired = (CONFUSABLE_PAIRS.get(w.clean) || []).filter((c) =>
+      isNonHomophoneCandidate(w.clean, c, ipaDict)
+    );
+    if (paired.length > 0) {
       const idx = Math.floor(rng() * paired.length);
       replacement = paired[idx];
       priority = 4;
     } else {
-      const morphs = getMorphologicalConfusables(w.clean, ipaDict);
+      const morphs = getMorphologicalConfusables(w.clean, ipaDict).filter((c) =>
+        isNonHomophoneCandidate(w.clean, c, ipaDict)
+      );
       if (morphs.length > 0) {
         replacement = morphs[Math.floor(rng() * morphs.length)];
         priority = 3;
       } else {
         const fb = makeFallbackEndingMutation(w.clean);
-        if (fb && fb !== w.clean) {
+        if (fb && isNonHomophoneCandidate(w.clean, fb, ipaDict)) {
           replacement = fb;
           priority = 1.5;
         }

@@ -2558,34 +2558,41 @@ body.overlay-open {
   display: inline-flex;
   align-items: center;
   gap: 0.28rem;
-  padding: 0.26rem;
-  border-radius: 12px;
+  padding: 0.28rem;
+  border-radius: 14px;
   background: var(--surface-subtle);
   border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+[data-theme="dark"] .primary-tab-nav {
+  box-shadow: inset 0 1px 4px rgba(2, 6, 23, 0.45);
 }
 
 .primary-tab-btn {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
   font-size: 0.86rem;
   font-weight: 700;
-  padding: 0.42rem 0.95rem;
-  border-radius: 9px;
+  padding: 0.44rem 1.05rem;
+  border-radius: 10px;
   cursor: pointer;
-  transition: background-color 0.16s var(--ease-studio), color 0.16s var(--ease-studio), box-shadow 0.16s var(--ease-studio);
+  transition: background-color 0.16s var(--ease-studio), color 0.16s var(--ease-studio), border-color 0.16s var(--ease-studio), box-shadow 0.16s var(--ease-studio);
 }
 
-.primary-tab-btn:hover {
+.primary-tab-btn:hover:not(.is-active) {
   color: var(--text);
+  background: var(--neutral-bg);
 }
 
 .primary-tab-btn.is-active {
-  background: var(--primary);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #ffffff;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .primary-tab-btn:focus-visible,
@@ -2626,14 +2633,17 @@ body.overlay-open {
   align-items: center;
   justify-content: space-between;
   gap: 0.65rem;
+  padding-bottom: 0.7rem;
+  border-bottom: 1px solid var(--border);
 }
 
 .submode-bar {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.24rem;
-  border-radius: 10px;
+  padding: 0.26rem;
+  border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
@@ -2641,25 +2651,31 @@ body.overlay-open {
 
 .submode-btn {
   appearance: none;
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
   font-size: 0.83rem;
   font-weight: 700;
-  padding: 0.38rem 0.82rem;
-  border-radius: 8px;
+  padding: 0.4rem 0.88rem;
+  border-radius: 9px;
   cursor: pointer;
-  transition: background-color 0.15s var(--ease-studio), color 0.15s var(--ease-studio);
+  transition: background-color 0.15s var(--ease-studio), color 0.15s var(--ease-studio), border-color 0.15s var(--ease-studio);
 }
 
-.submode-btn:hover {
+.submode-btn:hover:not(.is-active) {
   color: var(--text);
+  background: var(--surface-subtle);
 }
 
 .submode-btn.is-active {
   background: var(--primary-soft);
   color: var(--primary);
+  border-color: var(--primary-border);
+}
+
+[data-theme="dark"] .submode-btn.is-active {
+  color: #60a5fa;
 }
 
 .setting-row-stack {
@@ -3665,6 +3681,24 @@ body.overlay-open {
 }
 
 @media (max-width: 680px) {
+  .primary-tab-nav {
+    width: 100%;
+  }
+
+  .primary-tab-btn {
+    flex: 1 1 0;
+    text-align: center;
+  }
+
+  .submode-bar {
+    width: 100%;
+  }
+
+  .submode-btn {
+    flex: 1 1 0;
+    text-align: center;
+  }
+
   .dict-diff-tip {
     margin-left: 0;
     width: 100%;

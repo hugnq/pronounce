@@ -427,7 +427,7 @@ export class AudioCaptureManager {
         session.rafId = requestAnimationFrame(updateMeter);
       };
 
-      recorder.start();
+      recorder.start(250);
       session.startTimeMs = performance.now();
       session.rafId = requestAnimationFrame(updateMeter);
       session.timerInterval = setInterval(() => {
@@ -653,9 +653,6 @@ export class AudioCaptureManager {
     const decodeCtx = new AudioCtx();
     let audioBuffer;
     try {
-      if (decodeCtx.state === "suspended") {
-        await decodeCtx.resume();
-      }
       audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer);
     } catch {
       throw new AudioValidationError("EMPTY_AUDIO", "No valid audio captured.");

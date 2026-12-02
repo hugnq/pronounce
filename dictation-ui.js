@@ -513,6 +513,14 @@ export function createDictationController(ctx) {
     els.librarySelect.value = match ? match.id : "__custom";
   }
 
+  function syncYtPresetSelect() {
+    const trimmed = ytState.rawTranscript.trim();
+    const match = YOUTUBE_SAMPLE_LESSONS.find(
+      (s) => extractYouTubeVideoId(s.url) === ytState.videoId && s.transcript.trim() === trimmed
+    );
+    els.ytPresetSelect.value = match ? match.id : "";
+  }
+
   function syncProxyButtonState() {
     const hasProxy = Boolean(ctx.settings.captionProxyUrl && ctx.settings.captionProxyUrl.trim());
     els.ytFetchBtn.disabled = !hasProxy;
@@ -721,6 +729,133 @@ export function createDictationController(ctx) {
     `;
   }
 
+  function buildScrambleParts(modeState, sentence) {
+    const ex = modeState.activeExercise;
+    const chipMap = new Map(ex.chips.map((c) => [c.chipId, c]));
+    const usedSet = new Set(modeState.scrambleSelectedIds);
+    const fbList =
+      sentence.lastResults?.mode === "scramble" ? sentence.lastResults.chipFeedback || [] : [];
+
+    const assembledHtml =
+      modeState.scrambleSelectedIds.length === 0
+        ? `<span class="dict-scramble-placeholder">Click words from the bank below to build the sentence...</span>`
+        : modeState.scrambleSelectedIds
+            .map((chipId, idx) => {
+              const chip = chipMap.get(chipId);
+              if (!chip) return "";
+              const fb = fbList[idx];
+              const cls = fb
+                ? fb.isTrap
+                  ? " is-trap"
+                  : ` is-${fb.status}`
+                : "";
+              return `<button type="button" class="dict-word-chip is-selected${cls}" data-remove-chip-idx="${idx}">${escapeHtml(
+                chip.label
+              )}</button>`;
+            })
+            .join("");
+
+    const bankHtml = ex.chips
+      .map((chip) => {
+        const used = usedSet.has(chip.chipId);
+        return `<button type="button" class="dict-word-chip${
+          used ? " is-used" : ""
+        }" data-pick-chip-id="${escapeHtml(chip.chipId)}" ${used ? "disabled" : ""}>${escapeHtml(
+          chip.label
+        )}</button>`;
+      })
+      .join("");
+
+    return {
+      countText: `Assembled Sentence (${modeState.scrambleSelectedIds.length} / ${ex.targetCount} words)`,
+      isEmpty: modeState.scrambleSelectedIds.length === 0,
+      assembledHtml,
+      bankHtml,
+      usedSet
+    };
+  }
+
+  function updateScrambleStageDom(isYtMode, focusPlan = null) {
+    const modeState = isYtMode ? ytState : scriptState;
+    const sentence = modeState.sentences[modeState.currentIdx];
+    const ex = modeState.activeExercise;
+    const stageEl = isYtMode ? els.ytStage : els.scriptStage;
+    const scrambleRoot = stageEl.querySelector(".dict-scramble-stage");
+    if (!sentence || !ex || ex.mode !== "scramble" || !scrambleRoot) {
+      renderStageForMode(isYtMode);
+      return;
+    }
+
+    const parts = buildScrambleParts(modeState, sentence);
+    const countEl = scrambleRoot.querySelector(".dict-scramble-tray-count");
+    if (countEl) {
+      countEl.textContent = parts.countText;
+    }
+
+    const undoBtn = scrambleRoot.querySelector('[data-action="scramble-undo"]');
+    if (undoBtn) undoBtn.disabled = parts.isEmpty;
+
+    const clearBtn = scrambleRoot.querySelector('[data-action="scramble-clear"]');
+    if (clearBtn) clearBtn.disabled = parts.isEmpty;
+
+    const trayEl = scrambleRoot.querySelector(".dict-scramble-tray");
+    if (trayEl) {
+      trayEl.innerHTML = parts.assembledHtml;
+    }
+
+    const bankBtns = [...scrambleRoot.querySelectorAll("[data-pick-chip-id]")];
+    for (const btn of bankBtns) {
+      const used = parts.usedSet.has(btn.dataset.pickChipId);
+      btn.classList.toggle("is-used", used);
+      btn.disabled = used;
+    }
+
+    if (!focusPlan) return;
+    let nextFocus = null;
+    if (focusPlan.type === "bank") {
+      const from = Math.max(0, Number(focusPlan.fromIndex) || 0);
+      for (let i = from + 1; i < bankBtns.length; i++) {
+        if (!bankBtns[i].disabled) {
+          nextFocus = bankBtns[i];
+          break;
+        }
+      }
+      if (!nextFocus) {
+        for (let i = Math.min(from - 1, bankBtns.length - 1); i >= 0; i--) {
+          if (!bankBtns[i].disabled) {
+            nextFocus = bankBtns[i];
+            break;
+          }
+        }
+      }
+      if (!nextFocus) {
+        nextFocus =
+          stageEl.querySelector('[data-action="check-answer"]') ||
+          undoBtn;
+      }
+    } else if (focusPlan.type === "tray") {
+      const trayBtns = [...scrambleRoot.querySelectorAll("[data-remove-chip-idx]")];
+      if (trayBtns.length > 0) {
+        const targetIdx = Math.min(Math.max(0, Number(focusPlan.index) || 0), trayBtns.length - 1);
+        nextFocus = trayBtns[targetIdx];
+      } else {
+        nextFocus = bankBtns.find((b) => !b.disabled) || null;
+      }
+    } else if (focusPlan.type === "undo") {
+      if (undoBtn && !undoBtn.disabled) {
+        nextFocus = undoBtn;
+      } else {
+        nextFocus = bankBtns.find((b) => !b.disabled) || null;
+      }
+    } else if (focusPlan.type === "clear") {
+      nextFocus = bankBtns.find((b) => !b.disabled) || null;
+    }
+
+    if (nextFocus && typeof nextFocus.focus === "function") {
+      nextFocus.focus();
+    }
+  }
+
   function renderInteractiveBodyHtml(modeState, sentence, isYtMode) {
     const type = modeState.exerciseType;
     const ex = modeState.activeExercise;
@@ -782,57 +917,24 @@ export function createDictationController(ctx) {
     }
 
     if (type === "scramble" && ex && ex.mode === "scramble") {
-      const chipMap = new Map(ex.chips.map((c) => [c.chipId, c]));
-      const usedSet = new Set(modeState.scrambleSelectedIds);
-      const fbList =
-        sentence.lastResults?.mode === "scramble" ? sentence.lastResults.chipFeedback || [] : [];
-
-      const assembledHtml =
-        modeState.scrambleSelectedIds.length === 0
-          ? `<span class="dict-scramble-placeholder">Click words from the bank below to build the sentence...</span>`
-          : modeState.scrambleSelectedIds
-              .map((chipId, idx) => {
-                const chip = chipMap.get(chipId);
-                if (!chip) return "";
-                const fb = fbList[idx];
-                const cls = fb
-                  ? fb.isTrap
-                    ? " is-trap"
-                    : ` is-${fb.status}`
-                  : "";
-                return `<button type="button" class="dict-word-chip is-selected${cls}" data-remove-chip-idx="${idx}">${escapeHtml(
-                  chip.label
-                )}</button>`;
-              })
-              .join("");
-
-      const bankHtml = ex.chips
-        .map((chip) => {
-          const used = usedSet.has(chip.chipId);
-          return `<button type="button" class="dict-word-chip${
-            used ? " is-used" : ""
-          }" data-pick-chip-id="${escapeHtml(chip.chipId)}" ${used ? "disabled" : ""}>${escapeHtml(
-            chip.label
-          )}</button>`;
-        })
-        .join("");
+      const parts = buildScrambleParts(modeState, sentence);
 
       return `
         <div class="dict-scramble-stage">
           <div class="dict-scramble-tray-head">
-            <span>Assembled Sentence (${modeState.scrambleSelectedIds.length} / ${ex.targetCount} words)</span>
+            <span class="dict-scramble-tray-count">${parts.countText}</span>
             <div class="dict-scramble-tools">
               <button type="button" class="btn btn-ghost btn-sm" data-action="scramble-undo" ${
-                modeState.scrambleSelectedIds.length === 0 ? "disabled" : ""
+                parts.isEmpty ? "disabled" : ""
               }>Undo</button>
               <button type="button" class="btn btn-ghost btn-sm" data-action="scramble-clear" ${
-                modeState.scrambleSelectedIds.length === 0 ? "disabled" : ""
+                parts.isEmpty ? "disabled" : ""
               }>Clear</button>
             </div>
           </div>
-          <div class="dict-scramble-tray">${assembledHtml}</div>
+          <div class="dict-scramble-tray">${parts.assembledHtml}</div>
           <div class="dict-scramble-bank-label">Word Bank (watch out for phonetic traps):</div>
-          <div class="dict-scramble-bank">${bankHtml}</div>
+          <div class="dict-scramble-bank">${parts.bankHtml}</div>
         </div>
       `;
     }
@@ -1232,6 +1334,15 @@ export function createDictationController(ctx) {
 
     let result;
     const type = modeState.exerciseType;
+    const stageEl = isYt ? els.ytStage : els.scriptStage;
+    const activeEl = document.activeElement;
+    const prevClozeWordIdx =
+      type === "cloze" &&
+      activeEl &&
+      stageEl.contains(activeEl) &&
+      activeEl.classList.contains("dict-cloze-input")
+        ? Number(activeEl.dataset.clozeWordIdx)
+        : null;
 
     if (type === "cloze") {
       result = gradeClozeExercise(modeState.activeExercise, modeState.clozeAnswers, ctx.ipaDict);
@@ -1265,6 +1376,23 @@ export function createDictationController(ctx) {
     renderStageForMode(isYt);
     renderSidebar();
     scheduleSaveActive();
+
+    if (type === "cloze") {
+      const focusTarget =
+        stageEl.querySelector(".dict-cloze-input.is-major") ||
+        stageEl.querySelector(".dict-cloze-input.is-minor") ||
+        (Number.isInteger(prevClozeWordIdx)
+          ? stageEl.querySelector(`.dict-cloze-input[data-cloze-word-idx="${prevClozeWordIdx}"]`)
+          : null) ||
+        stageEl.querySelector(".dict-cloze-input");
+      if (focusTarget) {
+        focusTarget.focus();
+        if (typeof focusTarget.setSelectionRange === "function") {
+          const len = focusTarget.value.length;
+          focusTarget.setSelectionRange(len, len);
+        }
+      }
+    }
 
     if (score >= 90 && (prevBest === null || prevBest < 90)) {
       ctx.launchConfetti();
@@ -1346,6 +1474,7 @@ export function createDictationController(ctx) {
     ytState.activeExercise = null;
     buildActiveExerciseForMode(ytState);
     renderAll();
+    syncYtPresetSelect();
     scheduleSaveYt();
 
     if (isVisible && subMode === "youtube") {
@@ -1375,10 +1504,13 @@ export function createDictationController(ctx) {
     if (pickChipBtn && sentence) {
       const chipId = pickChipBtn.dataset.pickChipId;
       if (chipId && !modeState.scrambleSelectedIds.includes(chipId)) {
+        const stageEl = isYtMode ? els.ytStage : els.scriptStage;
+        const bankBtns = [...stageEl.querySelectorAll(".dict-scramble-bank [data-pick-chip-id]")];
+        const fromIndex = bankBtns.indexOf(pickChipBtn);
         modeState.scrambleSelectedIds.push(chipId);
         sentence.lastScrambleIds = [...modeState.scrambleSelectedIds];
         sentence._checkedSinceEdit = false;
-        renderStageForMode(isYtMode);
+        updateScrambleStageDom(isYtMode, { type: "bank", fromIndex });
         scheduleSaveActive();
       }
       return;
@@ -1391,7 +1523,7 @@ export function createDictationController(ctx) {
         modeState.scrambleSelectedIds.splice(idx, 1);
         sentence.lastScrambleIds = [...modeState.scrambleSelectedIds];
         sentence._checkedSinceEdit = false;
-        renderStageForMode(isYtMode);
+        updateScrambleStageDom(isYtMode, { type: "tray", index: idx });
         scheduleSaveActive();
       }
       return;
@@ -1439,13 +1571,13 @@ export function createDictationController(ctx) {
       modeState.scrambleSelectedIds.pop();
       sentence.lastScrambleIds = [...modeState.scrambleSelectedIds];
       sentence._checkedSinceEdit = false;
-      renderStageForMode(isYtMode);
+      updateScrambleStageDom(isYtMode, { type: "undo" });
       scheduleSaveActive();
     } else if (action === "scramble-clear" && sentence) {
       modeState.scrambleSelectedIds = [];
       sentence.lastScrambleIds = [];
       sentence._checkedSinceEdit = false;
-      renderStageForMode(isYtMode);
+      updateScrambleStageDom(isYtMode, { type: "clear" });
       scheduleSaveActive();
     } else if (action === "spot-apply" && sentence) {
       const stageEl = isYtMode ? els.ytStage : els.scriptStage;
@@ -1693,6 +1825,7 @@ export function createDictationController(ctx) {
 
   els.ytLoopBtn.addEventListener("click", () => {
     ytState.loopClip = !ytState.loopClip;
+    ytPlayer.updateActiveSegment({ loop: ytState.loopClip });
     syncYtControlsStrip();
     scheduleSaveYt();
   });
@@ -1707,6 +1840,7 @@ export function createDictationController(ctx) {
     const active = ytState.sentences[ytState.currentIdx];
     if (!active) return;
     active.playStartSec = Math.max(0, round2(active.playStartSec - 0.5));
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncYtControlsStrip();
     scheduleSaveYt();
   });
@@ -1715,6 +1849,7 @@ export function createDictationController(ctx) {
     const active = ytState.sentences[ytState.currentIdx];
     if (!active) return;
     active.playEndSec = round2(active.playEndSec + 0.5);
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncYtControlsStrip();
     scheduleSaveYt();
   });
@@ -1724,6 +1859,7 @@ export function createDictationController(ctx) {
     if (!active) return;
     active.playStartSec = Math.max(0, round2(active.startSec - 0.15));
     active.playEndSec = round2(active.endSec + 0.25);
+    ytPlayer.updateActiveSegment({ startSec: active.playStartSec, endSec: active.playEndSec });
     syncYtControlsStrip();
     scheduleSaveYt();
   });
@@ -1758,25 +1894,55 @@ export function createDictationController(ctx) {
     syncProxyButtonState();
   });
 
+  function refreshModeIpaInPlace(modeState) {
+    for (const s of modeState.sentences) {
+      for (const w of s.words) {
+        if (!w.isPunctuation && w.clean) {
+          w.ipa = ctx.ipaDict.resolve(w.clean);
+        }
+      }
+    }
+    const ex = modeState.activeExercise;
+    if (ex && Array.isArray(ex.items)) {
+      for (const item of ex.items) {
+        if (item.isPunctuation) continue;
+        const lookup = item.targetWord || item.clean;
+        if (!lookup) continue;
+        const resolved = ctx.ipaDict.resolve(lookup);
+        if ("targetIpa" in item) item.targetIpa = resolved;
+        if ("ipa" in item) item.ipa = resolved;
+      }
+    }
+  }
+
+  function hasSentenceUserInteraction(modeState, stageEl) {
+    const sentence = modeState.sentences[modeState.currentIdx];
+    if (!sentence) return false;
+    if (
+      sentence.attempts > 0 ||
+      sentence.revealed ||
+      Boolean(sentence.lastInput && sentence.lastInput.length > 0) ||
+      (Array.isArray(modeState.scrambleSelectedIds) && modeState.scrambleSelectedIds.length > 0) ||
+      Object.values(modeState.clozeAnswers || {}).some((v) => String(v || "").length > 0) ||
+      Object.keys(modeState.spotEdits || {}).length > 0 ||
+      modeState.spotEditingWordIdx >= 0
+    ) {
+      return true;
+    }
+    return Boolean(stageEl && document.activeElement && stageEl.contains(document.activeElement));
+  }
+
   ctx.onIpaReady(() => {
-    for (const s of scriptState.sentences) {
-      for (const w of s.words) {
-        if (!w.isPunctuation && w.clean) {
-          w.ipa = ctx.ipaDict.resolve(w.clean);
-        }
-      }
+    refreshModeIpaInPlace(scriptState);
+    refreshModeIpaInPlace(ytState);
+    if (!hasSentenceUserInteraction(scriptState, els.scriptStage)) {
+      buildActiveExerciseForMode(scriptState);
+      renderStageForMode(false);
     }
-    for (const s of ytState.sentences) {
-      for (const w of s.words) {
-        if (!w.isPunctuation && w.clean) {
-          w.ipa = ctx.ipaDict.resolve(w.clean);
-        }
-      }
+    if (!hasSentenceUserInteraction(ytState, els.ytStage)) {
+      buildActiveExerciseForMode(ytState);
+      renderStageForMode(true);
     }
-    buildActiveExerciseForMode(scriptState);
-    buildActiveExerciseForMode(ytState);
-    renderStageForMode(false);
-    renderStageForMode(true);
   });
 
   function restoreSessions() {
@@ -1827,6 +1993,10 @@ export function createDictationController(ctx) {
       ytState.exerciseType = YT_EXERCISES.some((e) => e.id === savedYt.exerciseType)
         ? savedYt.exerciseType
         : "sentence";
+      ytState.clozeRatio = [0.25, 0.5, 0.75].includes(savedYt.clozeRatio) ? savedYt.clozeRatio : 0.5;
+      ytState.clozeFocus = ["balanced", "content", "endings"].includes(savedYt.clozeFocus)
+        ? savedYt.clozeFocus
+        : "balanced";
       ytState.loopClip = Boolean(savedYt.loopClip);
       ytState.autoPlay = typeof savedYt.autoPlay === "boolean" ? savedYt.autoPlay : true;
       ytState.sentences = createYtSentenceModels(ytState.rawTranscript, savedYt.sentences);
@@ -1836,7 +2006,10 @@ export function createDictationController(ctx) {
       );
       els.ytUrl.value = ytState.videoUrl;
       els.ytTranscriptInput.value = ytState.rawTranscript;
+      syncYtPresetSelect();
       buildActiveExerciseForMode(ytState);
+    } else {
+      syncYtPresetSelect();
     }
   }
 
@@ -1889,6 +2062,9 @@ export function createDictationController(ctx) {
       ytState.videoUrl = "";
       ytState.rawTranscript = "";
       ytState.exerciseType = "sentence";
+      ytState.clozeRatio = 0.5;
+      ytState.clozeFocus = "balanced";
+      ytState.seedOffset = 0;
       ytState.loopClip = false;
       ytState.autoPlay = true;
       ytState.currentIdx = 0;
