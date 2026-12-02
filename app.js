@@ -13,33 +13,35 @@ import {
   generatePhonemeCoaching,
   parsePassage
 } from "./scoring-engine.js";
+import {
+  APP_STATE,
+  ConfettiBurst,
+  GAUGE_CIRCUMFERENCE,
+  MediaArbitrator,
+  SETTINGS_KEY,
+  SpeechManager,
+  WaveformRenderer,
+  WhisperClient,
+  classifyWpmPace,
+  formatTimer,
+  safeStorageGet,
+  safeStorageRemove,
+  safeStorageSet,
+  statusBadgeMeta
+} from "./studio-core.js";
+import { createDictationController } from "./dictation-ui.js";
+import { createYouTubeShadowingController } from "./youtube-shadowing.js";
 
 const STORAGE_KEY = "speakclear_session_v2";
 const LEGACY_STORAGE_KEY = "speakclear_session_v1";
-const SETTINGS_KEY = "speakclear_settings_v1";
 const TELEPROMPTER_PREFS_KEY = "speakclear_teleprompter_prefs_v1";
 const COOP_RELOAD_GUARD_KEY = "speakclear_coop_reload_v1";
+const ACTIVE_TAB_KEY = "speakclear_active_tab_v1";
+const PRONOUNCE_SUBMODE_KEY = "speakclear_pronounce_submode_v1";
 
 const TP_FONT_MIN = 20;
 const TP_FONT_MAX = 48;
 const TP_FONT_STEP = 2;
-
-const INFERENCE_TIMEOUT_MS = Object.freeze({
-  word: 25000,
-  sentence: 45000,
-  full: 90000
-});
-
-const APP_STATE = Object.freeze({
-  MODEL_LOADING: "MODEL_LOADING",
-  IDLE: "IDLE",
-  RECORDING_FULL: "RECORDING_FULL",
-  RECORDING_SENTENCE: "RECORDING_SENTENCE",
-  RECORDING_WORD: "RECORDING_WORD",
-  PROCESSING: "PROCESSING"
-});
-
-const GAUGE_CIRCUMFERENCE = 2 * Math.PI * 50;
 
 function getDefaultTpFontSize() {
   return typeof window !== "undefined" && window.innerWidth <= 680 ? 22 : 32;
@@ -49,604 +51,6 @@ function clampTpFontSize(size) {
   const num = Number(size);
   if (!Number.isFinite(num)) return null;
   return Math.max(TP_FONT_MIN, Math.min(TP_FONT_MAX, Math.round(num)));
-}
-
-function safeStorageGet(key) {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function safeStorageSet(key, value) {
-  try {
-    window.localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function safeStorageRemove(key) {
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    return;
-  }
-}
-
-function formatTimer(seconds) {
-  const total = Math.max(0, Math.floor(seconds));
-  const mins = String(Math.floor(total / 60)).padStart(2, "0");
-  const secs = String(total % 60).padStart(2, "0");
-  return `${mins}:${secs}`;
-}
-
-function classifyWpmPace(wpm) {
-  if (!Number.isFinite(wpm) || wpm <= 0) {
-    return { label: "Ready", className: "pace-neutral" };
-  }
-  if (wpm < 105) {
-    return { label: "Slow", className: "pace-slow" };
-  }
-  if (wpm <= 155) {
-    return { label: "Natural", className: "pace-natural" };
-  }
-  return { label: "Fast", className: "pace-fast" };
-}
-
-function statusBadgeMeta(status, score) {
-  if (score === null || score === undefined) {
-    return { label: "Ready", badgeClass: "badge-neutral", boxClass: "feedback-neutral" };
-  }
-  if (status === "correct") {
-    return { label: "Good", badgeClass: "badge-correct", boxClass: "feedback-correct" };
-  }
-  if (status === "minor") {
-    return { label: "Minor Error", badgeClass: "badge-minor", boxClass: "feedback-minor" };
-  }
-  return { label: "Major Error", badgeClass: "badge-major", boxClass: "feedback-major" };
-}
-
-class SpeechManager {
-  constructor({ onVoicesUpdated = null } = {}) {
-    this.voices = [];
-    this.preferredVoiceName = "";
-    this.selectedVoice = null;
-    this._speakSeq = 0;
-    this._activeUtterance = null;
-    this._activeResolver = null;
-    this._onVoicesUpdated = onVoicesUpdated;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      this._refreshVoices();
-      window.speechSynthesis.onvoiceschanged = () => {
-        this._refreshVoices();
-        if (typeof this._onVoicesUpdated === "function") {
-          this._onVoicesUpdated(this.getEnglishVoices());
-        }
-      };
-    }
-  }
-
-  get supported() {
-    return typeof window !== "undefined" && "speechSynthesis" in window;
-  }
-
-  getEnglishVoices() {
-    return this.voices.filter((v) => /^en\b/i.test(v.lang));
-  }
-
-  setPreferredVoiceName(name) {
-    this.preferredVoiceName = String(name || "");
-    this.selectedVoice = this._pickBestVoice(this.voices);
-  }
-
-  _refreshVoices() {
-    if (!this.supported) return;
-    this.voices = window.speechSynthesis.getVoices() || [];
-    this.selectedVoice = this._pickBestVoice(this.voices);
-  }
-
-  _pickBestVoice(voices) {
-    if (!voices || voices.length === 0) return null;
-    if (this.preferredVoiceName) {
-      const exact = voices.find((v) => v.name === this.preferredVoiceName);
-      if (exact) return exact;
-    }
-    const enUs = voices.filter((v) => /^en[-_]US$/i.test(v.lang));
-    const enAny = voices.filter((v) => /^en\b/i.test(v.lang));
-
-    return (
-      enUs.find((v) => /Google US English/i.test(v.name)) ||
-      enUs.find((v) => /Microsoft .* Natural/i.test(v.name)) ||
-      enAny.find((v) => /\b(Aria|Jenny|Guy|Samantha|Alex)\b/i.test(v.name)) ||
-      enUs.find((v) => v.localService === false) ||
-      enUs[0] ||
-      enAny[0] ||
-      null
-    );
-  }
-
-  stop() {
-    this._speakSeq += 1;
-    this._activeUtterance = null;
-    if (this._activeResolver) {
-      const resolve = this._activeResolver;
-      this._activeResolver = null;
-      resolve(false);
-    }
-    if (this.supported) {
-      window.speechSynthesis.cancel();
-    }
-  }
-
-  async speak(text, rate = 1.0) {
-    if (!this.supported || !text) {
-      return false;
-    }
-    this.stop();
-    const seq = ++this._speakSeq;
-    await new Promise((resolve) => setTimeout(resolve, 35));
-    if (seq !== this._speakSeq) {
-      return false;
-    }
-
-    if (!this.selectedVoice) {
-      this._refreshVoices();
-    }
-
-    return new Promise((resolve) => {
-      let settled = false;
-      const finish = (completed) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(safetyTimeout);
-        if (this._activeResolver === finish) {
-          this._activeResolver = null;
-        }
-        resolve(completed);
-      };
-
-      const estimatedMs = Math.max(4000, Math.round((text.length * 95) / Math.max(0.5, rate)) + 2500);
-      const safetyTimeout = setTimeout(() => finish(true), estimatedMs);
-
-      const utterance = new SpeechSynthesisUtterance(text);
-      if (this.selectedVoice) {
-        utterance.voice = this.selectedVoice;
-        utterance.lang = this.selectedVoice.lang;
-      } else {
-        utterance.lang = "en-US";
-      }
-      utterance.rate = rate;
-      utterance.pitch = 1.0;
-
-      this._activeUtterance = utterance;
-      this._activeResolver = finish;
-
-      utterance.onend = () => {
-        if (this._activeUtterance === utterance) {
-          this._activeUtterance = null;
-        }
-        finish(seq === this._speakSeq);
-      };
-      utterance.onerror = () => {
-        if (this._activeUtterance === utterance) {
-          this._activeUtterance = null;
-        }
-        finish(false);
-      };
-
-      window.speechSynthesis.speak(utterance);
-      if (window.speechSynthesis.paused) {
-        window.speechSynthesis.resume();
-      }
-    });
-  }
-}
-
-class WhisperClient {
-  constructor({ onProgress, onReady, onLoadError, onRecovering }) {
-    this.onProgress = onProgress;
-    this.onReady = onReady;
-    this.onLoadError = onLoadError;
-    this.onRecovering = onRecovering || (() => {});
-    this.worker = null;
-    this.nextRequestId = 1;
-    this.pending = new Map();
-    this.fileProgress = new Map();
-    this.ready = false;
-    this.modelKey = "tiny";
-    this.backend = "Initializing";
-    this._createWorker();
-  }
-
-  _createWorker() {
-    if (this.worker) {
-      try {
-        this.worker.terminate();
-      } catch {
-        this.worker = null;
-      }
-    }
-    this.worker = new Worker("./whisper-worker.js", { type: "module" });
-    this.worker.addEventListener("message", (event) => this._handleMessage(event.data));
-    this.worker.addEventListener("error", (event) => {
-      const msg = event?.message || "Whisper worker encountered a runtime error.";
-      const wasReady = this.ready;
-      this._failAllPending(new Error(msg));
-      if (!wasReady) {
-        this.onLoadError(msg);
-      } else {
-        this._recoverStalledWorker();
-      }
-    });
-    this.worker.addEventListener("messageerror", () => {
-      const msg = "Whisper worker message serialization failed.";
-      this._failAllPending(new Error(msg));
-      if (!this.ready) {
-        this.onLoadError(msg);
-      }
-    });
-  }
-
-  _clearPendingEntry(requestId) {
-    const entry = this.pending.get(requestId);
-    if (!entry) return null;
-    clearTimeout(entry.timeoutId);
-    this.pending.delete(requestId);
-    return entry;
-  }
-
-  _failAllPending(err) {
-    for (const [id] of [...this.pending]) {
-      const entry = this._clearPendingEntry(id);
-      if (entry) {
-        entry.reject(err);
-      }
-    }
-  }
-
-  init(modelKey = this.modelKey) {
-    this.modelKey = modelKey === "base" ? "base" : "tiny";
-    this.ready = false;
-    this.fileProgress.clear();
-    if (!this.worker) {
-      this._createWorker();
-    }
-    this.worker.postMessage({ type: "INIT", modelKey: this.modelKey });
-  }
-
-  switchModel(modelKey) {
-    const targetKey = modelKey === "base" ? "base" : "tiny";
-    this.cancelPending("Model switched");
-    this.modelKey = targetKey;
-    this.ready = false;
-    this.fileProgress.clear();
-    this._createWorker();
-    this.onRecovering("Switching model...");
-    this.init(targetKey);
-  }
-
-  _handleMessage(msg) {
-    if (!msg || !msg.type) return;
-
-    if (msg.type === "PROGRESS") {
-      if (msg.file) {
-        const prev = this.fileProgress.get(msg.file) || { loaded: 0, total: 0, progress: 0 };
-        this.fileProgress.set(msg.file, {
-          loaded: typeof msg.loaded === "number" ? msg.loaded : prev.loaded,
-          total: typeof msg.total === "number" ? msg.total : prev.total,
-          progress: typeof msg.progress === "number" ? msg.progress : (msg.status === "done" ? 100 : prev.progress)
-        });
-      }
-      this.onProgress(this._computeProgressSummary(msg));
-      return;
-    }
-
-    if (msg.type === "READY") {
-      this.ready = true;
-      this.backend = msg.backend || "WASM";
-      this.modelKey = msg.modelKey || this.modelKey;
-      this.onReady({ backend: this.backend, modelKey: this.modelKey });
-      return;
-    }
-
-    if (msg.type === "RESULT") {
-      const entry = this._clearPendingEntry(msg.requestId);
-      if (entry) {
-        entry.resolve({ text: msg.text, elapsedMs: msg.elapsedMs });
-      }
-      return;
-    }
-
-    if (msg.type === "ERROR") {
-      if (msg.requestId == null) {
-        if (!this.ready) {
-          this.onLoadError(msg.message || "Failed to load Whisper model.");
-        } else {
-          this._failAllPending(new Error(msg.message || "Speech AI worker error."));
-        }
-        return;
-      }
-      const entry = this._clearPendingEntry(msg.requestId);
-      if (entry) {
-        entry.reject(new Error(msg.message || "Transcription failed."));
-      }
-    }
-  }
-
-  _computeProgressSummary(latestMsg) {
-    let totalBytes = 0;
-    let loadedBytes = 0;
-    let pctSum = 0;
-    let pctCount = 0;
-
-    for (const info of this.fileProgress.values()) {
-      if (info.total > 0) {
-        totalBytes += info.total;
-        loadedBytes += Math.min(info.loaded, info.total);
-      }
-      if (typeof info.progress === "number") {
-        pctSum += info.progress;
-        pctCount += 1;
-      }
-    }
-
-    let percent = 0;
-    if (totalBytes > 0) {
-      percent = Math.round((loadedBytes / totalBytes) * 100);
-    } else if (pctCount > 0) {
-      percent = Math.round(pctSum / pctCount);
-    } else if (typeof latestMsg.progress === "number") {
-      percent = Math.round(latestMsg.progress);
-    }
-
-    return {
-      percent: Math.max(0, Math.min(100, percent)),
-      file: latestMsg.file ? latestMsg.file.split("/").pop() : "",
-      status: latestMsg.status || "loading"
-    };
-  }
-
-  cancelPending(reason = "Cancelled") {
-    if (this.worker && this.pending.size > 0) {
-      try {
-        this.worker.postMessage({
-          type: "CANCEL_ALL",
-          upToRequestId: this.nextRequestId - 1
-        });
-        for (const reqId of this.pending.keys()) {
-          this.worker.postMessage({ type: "CANCEL", requestId: reqId });
-        }
-      } catch {
-        this.pending.clear();
-      }
-    }
-    this._failAllPending(new Error(reason));
-  }
-
-  _recoverStalledWorker() {
-    this.ready = false;
-    this.fileProgress.clear();
-    this._createWorker();
-    this.onRecovering("Recovering Whisper AI...");
-    this.init(this.modelKey);
-  }
-
-  transcribe(float32Audio, mode, expectedWords = []) {
-    const requestId = this.nextRequestId++;
-    const timeoutMs = INFERENCE_TIMEOUT_MS[mode] || INFERENCE_TIMEOUT_MS.full;
-
-    if (!(float32Audio instanceof Float32Array) || float32Audio.length === 0) {
-      return {
-        requestId,
-        promise: Promise.reject(new Error("Audio buffer is empty or invalid."))
-      };
-    }
-
-    const ownedBuffer =
-      float32Audio.byteOffset === 0 && float32Audio.byteLength === float32Audio.buffer.byteLength
-        ? float32Audio
-        : new Float32Array(float32Audio);
-
-    const promise = new Promise((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        const entry = this._clearPendingEntry(requestId);
-        if (entry) {
-          this._recoverStalledWorker();
-          entry.reject(
-            new Error(
-              `Speech analysis timed out after ${Math.round(timeoutMs / 1000)}s. Recovering AI engine—please try again.`
-            )
-          );
-        }
-      }, timeoutMs);
-
-      this.pending.set(requestId, { resolve, reject, timeoutId });
-
-      try {
-        this.worker.postMessage(
-          {
-            type: "TRANSCRIBE",
-            requestId,
-            float32Audio: ownedBuffer,
-            mode,
-            expectedWords
-          },
-          [ownedBuffer.buffer]
-        );
-      } catch (err) {
-        const entry = this._clearPendingEntry(requestId);
-        if (entry) {
-          entry.reject(err instanceof Error ? err : new Error("Failed to send audio to worker."));
-        }
-      }
-    });
-
-    return { requestId, promise };
-  }
-}
-
-class WaveformRenderer {
-  constructor(canvas, barCount = 32) {
-    this.canvas = canvas;
-    this.barCount = barCount;
-    this.smoothed = new Float32Array(barCount);
-  }
-
-  draw(freqData, level = 0, { darkSurface = false } = {}) {
-    if (!this.canvas) return;
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx) return;
-    const { width, height } = this.canvas;
-    ctx.clearRect(0, 0, width, height);
-
-    ctx.fillStyle = darkSurface ? "#1e293b" : (document.documentElement.dataset.theme === "dark" ? "#1e293b" : "#e2e8f0");
-    ctx.fillRect(0, 0, width, height);
-
-    const bars = this.barCount;
-    const gap = Math.max(2, Math.floor(width / (bars * 3.8)));
-    const barWidth = Math.max(2, (width - gap * (bars + 1)) / bars);
-    const hasBins = freqData && freqData.length > 0 && level > 0.002;
-    const usefulBins = hasBins ? Math.min(freqData.length, Math.max(bars, Math.floor(freqData.length * 0.72))) : 0;
-
-    for (let i = 0; i < bars; i++) {
-      let target = 0;
-      if (hasBins) {
-        const binIdx = Math.min(
-          usefulBins - 1,
-          Math.floor((i / bars) * usefulBins)
-        );
-        const binVal = freqData[binIdx] / 255;
-        target = Math.max(binVal, level * 0.42);
-      }
-      const prev = this.smoothed[i];
-      const next = target > prev ? prev * 0.35 + target * 0.65 : prev * 0.8 + target * 0.2;
-      this.smoothed[i] = next < 0.004 ? 0 : next;
-
-      const x = gap + i * (barWidth + gap);
-      const norm = Math.min(1, this.smoothed[i]);
-      const minH = Math.max(3, height * 0.14);
-      const barHeight = Math.round(minH + norm * (height * 0.8 - minH));
-      const y = Math.round((height - barHeight) / 2);
-
-      if (norm > 0.76) {
-        ctx.fillStyle = "#ef4444";
-      } else if (norm > 0.45) {
-        ctx.fillStyle = "#f59e0b";
-      } else if (norm > 0.06) {
-        ctx.fillStyle = "#10b981";
-      } else {
-        ctx.fillStyle = darkSurface || document.documentElement.dataset.theme === "dark" ? "#334155" : "#cbd5e1";
-      }
-
-      if (typeof ctx.roundRect === "function") {
-        ctx.beginPath();
-        ctx.roundRect(x, y, barWidth, barHeight, Math.min(barWidth / 2, 3));
-        ctx.fill();
-      } else {
-        ctx.fillRect(x, y, barWidth, barHeight);
-      }
-    }
-  }
-
-  reset(darkSurface = false) {
-    this.smoothed.fill(0);
-    this.draw(null, 0, { darkSurface });
-  }
-}
-
-class ConfettiBurst {
-  constructor(canvas) {
-    this.canvas = canvas;
-    this.rafId = 0;
-    this.particles = [];
-  }
-
-  stop() {
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
-    }
-    this.particles = [];
-    if (this.canvas) {
-      const ctx = this.canvas.getContext("2d");
-      if (ctx) {
-        ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      }
-    }
-  }
-
-  launch() {
-    if (!this.canvas) return;
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      return;
-    }
-    this.stop();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.canvas.width = Math.round(w * dpr);
-    this.canvas.height = Math.round(h * dpr);
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx) return;
-
-    const colors = ["#22c55e", "#3b82f6", "#f59e0b", "#10b981", "#a855f7", "#ef4444"];
-    const count = 88;
-    for (let i = 0; i < count; i++) {
-      const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.4;
-      const speed = 7 + Math.random() * 10;
-      this.particles.push({
-        x: w * (0.25 + Math.random() * 0.5),
-        y: h * 0.55,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed - 3,
-        size: 5 + Math.random() * 6,
-        color: colors[i % colors.length],
-        rot: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 0.25,
-        alpha: 1
-      });
-    }
-
-    const tick = () => {
-      ctx.save();
-      ctx.scale(dpr, dpr);
-      ctx.clearRect(0, 0, w, h);
-
-      let alive = 0;
-      for (const p of this.particles) {
-        p.vy += 0.28;
-        p.vx *= 0.992;
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vRot;
-        if (p.y > h * 0.72) {
-          p.alpha -= 0.024;
-        }
-        if (p.alpha > 0.02 && p.y < h + 30) {
-          alive += 1;
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, p.alpha);
-          ctx.translate(p.x, p.y);
-          ctx.rotate(p.rot);
-          ctx.fillStyle = p.color;
-          ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.65);
-          ctx.restore();
-        }
-      }
-      ctx.restore();
-
-      if (alive > 0) {
-        this.rafId = requestAnimationFrame(tick);
-      } else {
-        this.stop();
-      }
-    };
-
-    this.rafId = requestAnimationFrame(tick);
-  }
 }
 
 function registerServiceWorkerWithCoopGuard() {
@@ -699,6 +103,14 @@ function main() {
   const els = {
     confettiCanvas: document.getElementById("confetti-canvas"),
     protocolWarning: document.getElementById("protocol-warning"),
+    tabBtnPronounce: document.getElementById("tab-btn-pronounce"),
+    tabBtnDictation: document.getElementById("tab-btn-dictation"),
+    tabPronounce: document.getElementById("tab-pronounce"),
+    tabDictation: document.getElementById("tab-dictation"),
+    pronounceSubmodeText: document.getElementById("pronounce-submode-text"),
+    pronounceSubmodeYoutube: document.getElementById("pronounce-submode-youtube"),
+    pronounceTextStudio: document.getElementById("pronounce-text-studio"),
+    pronounceYoutubeStudio: document.getElementById("pronounce-youtube-studio"),
     modelStatusPanel: document.getElementById("model-status-panel"),
     modelStatusDot: document.getElementById("model-status-dot"),
     modelStatusText: document.getElementById("model-status-text"),
@@ -855,6 +267,7 @@ function main() {
     settingTtsSpeed: document.getElementById("setting-tts-speed"),
     settingTtsSpeedVal: document.getElementById("setting-tts-speed-val"),
     settingInlineIpa: document.getElementById("setting-inline-ipa"),
+    settingCaptionProxy: document.getElementById("setting-caption-proxy"),
     shareModal: document.getElementById("share-modal"),
     shareCloseX: document.getElementById("share-close-x"),
     shareCanvas: document.getElementById("share-canvas"),
@@ -872,6 +285,7 @@ function main() {
 
   const audioManager = new AudioCaptureManager();
   const ipaDict = new IpaDictionary();
+  const mediaArbitrator = new MediaArbitrator();
   const confetti = new ConfettiBurst(els.confettiCanvas);
   const fullWave = new WaveformRenderer(els.fullMeter, 24);
   const mobileWave = new WaveformRenderer(els.mobileMeter, 20);
@@ -879,6 +293,40 @@ function main() {
   const fsWave = new WaveformRenderer(els.fsWaveform, 48);
 
   const playbackAudio = new Audio();
+
+  const modelStateListeners = new Set();
+  const settingsListeners = new Set();
+  const ipaReadyListeners = new Set();
+
+  function notifyModelStateListeners(info = {}) {
+    for (const cb of modelStateListeners) {
+      try {
+        cb({ ready: modelReady, ...info });
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  function notifySettingsListeners() {
+    for (const cb of settingsListeners) {
+      try {
+        cb(settings);
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  function notifyIpaReadyListeners() {
+    for (const cb of ipaReadyListeners) {
+      try {
+        cb();
+      } catch {
+        continue;
+      }
+    }
+  }
 
   function loadSettings() {
     let parsed = {};
@@ -895,7 +343,8 @@ function main() {
     const rawRate = Number(parsed.ttsRate);
     const ttsRate = Number.isFinite(rawRate) ? Math.max(0.7, Math.min(1.1, rawRate)) : 1.0;
     const showInlineIpa = Boolean(parsed.showInlineIpa);
-    return { theme, aiNoiseFilter, modelKey, voiceName, ttsRate, showInlineIpa };
+    const captionProxyUrl = typeof parsed.captionProxyUrl === "string" ? parsed.captionProxyUrl : "";
+    return { theme, aiNoiseFilter, modelKey, voiceName, ttsRate, showInlineIpa, captionProxyUrl };
   }
 
   const settings = loadSettings();
@@ -974,6 +423,8 @@ function main() {
   let saveTimer = 0;
   let settingsOpen = false;
   let shareOpen = false;
+  let activeTab = safeStorageGet(ACTIVE_TAB_KEY) === "dictation" ? "dictation" : "pronounce";
+  let pronounceSubMode = safeStorageGet(PRONOUNCE_SUBMODE_KEY) === "youtube" ? "youtube" : "text";
 
   let sentences = [];
   let analyzedText = "";
@@ -986,6 +437,7 @@ function main() {
     open: false,
     sentenceIdx: -1,
     wordIdx: -1,
+    externalTarget: null,
     lastFocusEl: null
   };
 
@@ -1003,9 +455,19 @@ function main() {
   };
 
   const speech = new SpeechManager({
-    onVoicesUpdated: (voices) => populateVoiceOptions(voices)
+    onVoicesUpdated: (voices) => populateVoiceOptions(voices),
+    mediaArbitrator,
+    ownerId: "tts"
   });
   speech.setPreferredVoiceName(settings.voiceName);
+
+  mediaArbitrator.register("tts", () => speech.stop());
+  mediaArbitrator.register("playback", () => stopPlayback());
+  mediaArbitrator.register("mic", () => {
+    if (appState !== APP_STATE.IDLE && appState !== APP_STATE.MODEL_LOADING) {
+      abortOngoingWork();
+    }
+  });
 
   function populateLibrarySelect() {
     els.passageLibrarySelect.innerHTML = "";
@@ -1052,6 +514,7 @@ function main() {
     els.settingTtsSpeed.value = String(settings.ttsRate);
     els.settingTtsSpeedVal.textContent = `${settings.ttsRate.toFixed(2)}x`;
     els.settingInlineIpa.checked = settings.showInlineIpa;
+    els.settingCaptionProxy.value = settings.captionProxyUrl || "";
 
     const filterLabel = settings.aiNoiseFilter ? "On" : "Off";
     els.headerNoiseBtn.classList.toggle("is-active", settings.aiNoiseFilter);
@@ -1118,6 +581,7 @@ function main() {
 
   function playUrl(url) {
     if (!url) return;
+    mediaArbitrator.claim("playback");
     stopAllAudio();
     playbackAudio.src = url;
     playbackAudio.play().catch((err) => {
@@ -1133,10 +597,21 @@ function main() {
       safeRevokeAudioUrl(url);
     }
     sentenceAudioUrls.clear();
-    for (const url of wordAudioUrls.values()) {
-      safeRevokeAudioUrl(url);
+    for (const [key, url] of [...wordAudioUrls.entries()]) {
+      if (!String(key).startsWith("yts:")) {
+        safeRevokeAudioUrl(url);
+        wordAudioUrls.delete(key);
+      }
     }
-    wordAudioUrls.clear();
+  }
+
+  function revokeExternalWordAudioByPrefix(prefix) {
+    for (const [key, url] of [...wordAudioUrls.entries()]) {
+      if (String(key).startsWith(prefix)) {
+        safeRevokeAudioUrl(url);
+        wordAudioUrls.delete(key);
+      }
+    }
   }
 
   function wordKey(sIdx, wIdx) {
@@ -1667,10 +1142,13 @@ function main() {
     } else {
       els.modalRecordLabel.textContent = "Record Word";
     }
-    const modalWordUrl =
-      modalState.open && modalState.sentenceIdx >= 0
-        ? wordAudioUrls.get(wordKey(modalState.sentenceIdx, modalState.wordIdx))
-        : null;
+    const modalWordUrl = modalState.open
+      ? modalState.externalTarget
+        ? wordAudioUrls.get(modalState.externalTarget.audioKey)
+        : modalState.sentenceIdx >= 0
+          ? wordAudioUrls.get(wordKey(modalState.sentenceIdx, modalState.wordIdx))
+          : null
+      : null;
     els.modalPlayBtn.disabled = !modalWordUrl || isRecWord;
 
     if (drillState.active) {
@@ -2152,8 +1630,11 @@ function main() {
       }
     }
     if (modalState.open) {
-      const word = sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
+      const word =
+        modalState.externalTarget?.wordObj ||
+        sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
       if (word) {
+        word.ipa = ipaDict.resolve(word.clean);
         els.modalTargetIpa.textContent = word.ipa || "~/.../";
         els.modalCompareTargetIpa.textContent = word.ipa || "~/.../";
       }
@@ -2254,6 +1735,7 @@ function main() {
     modalState.open = true;
     modalState.sentenceIdx = sentenceIdx;
     modalState.wordIdx = wordIdx;
+    modalState.externalTarget = null;
     if (!modalState.lastFocusEl) {
       modalState.lastFocusEl = document.activeElement;
     }
@@ -2264,6 +1746,36 @@ function main() {
     modalWave.reset(false);
 
     updateModalFeedback(word);
+    syncDrillUI();
+
+    els.wordModal.hidden = false;
+    syncBodyScrollLock();
+    syncControls();
+    els.modalListenNormalBtn.focus();
+  }
+
+  function openExternalWordModal({ wordObj, audioKey, onWordUpdated = null, triggerEl = null }) {
+    if (!wordObj || wordObj.isPunctuation) return;
+
+    hideWordPopover();
+    mediaArbitrator.stopAll();
+    drillState.active = false;
+    drillState.completed = false;
+    drillState.queue = [];
+    drillState.masteredKeys.clear();
+
+    modalState.open = true;
+    modalState.sentenceIdx = -1;
+    modalState.wordIdx = -1;
+    modalState.externalTarget = { wordObj, audioKey, onWordUpdated };
+    modalState.lastFocusEl = triggerEl || document.activeElement;
+
+    els.modalWord.textContent = wordObj.clean;
+    els.modalTargetIpa.textContent = wordObj.ipa || "~/.../";
+    els.modalTimer.textContent = "00:00";
+    modalWave.reset(false);
+
+    updateModalFeedback(wordObj);
     syncDrillUI();
 
     els.wordModal.hidden = false;
@@ -2315,6 +1827,7 @@ function main() {
     modalState.open = false;
     modalState.sentenceIdx = -1;
     modalState.wordIdx = -1;
+    modalState.externalTarget = null;
     drillState.active = false;
     drillState.completed = false;
     els.wordModal.hidden = true;
@@ -2356,6 +1869,7 @@ function main() {
       els.modelStatusText.textContent = label || "Recovering Whisper AI...";
       els.settingBackendBadge.textContent = "Loading...";
       syncControls();
+      notifyModelStateListeners({ state: "recovering", label });
     },
     onReady: ({ backend, modelKey }) => {
       modelReady = true;
@@ -2376,6 +1890,7 @@ function main() {
         audioManager.warmupNoiseFilter();
       }
       syncControls();
+      notifyModelStateListeners({ state: "ready", backend, modelKey });
     },
     onLoadError: (message) => {
       modelReady = false;
@@ -2389,6 +1904,7 @@ function main() {
       els.retryModelBtn.hidden = false;
       showBanner(`Speech AI failed to load: ${message}`, "error");
       syncControls();
+      notifyModelStateListeners({ state: "error", message });
     }
   });
 
@@ -2454,6 +1970,7 @@ function main() {
   async function startFullRecording() {
     if (appState !== APP_STATE.IDLE || isStartingCapture || sentences.length === 0) return false;
     hideBanner();
+    mediaArbitrator.claim("mic");
     stopAllAudio();
 
     const startToken = ++activeJobToken;
@@ -2613,6 +2130,7 @@ function main() {
     if (appState !== APP_STATE.IDLE || isStartingCapture || !sentences[sentenceIdx]) return false;
     hideBanner();
     if (inFocusStudio) hideFocusAlert();
+    mediaArbitrator.claim("mic");
     stopAllAudio();
 
     const startToken = ++activeJobToken;
@@ -2774,6 +2292,7 @@ function main() {
 
     hideBanner();
     if (inFocusDrawer) hideFocusAlert();
+    mediaArbitrator.claim("mic");
     stopAllAudio();
 
     const startToken = ++activeJobToken;
@@ -2821,9 +2340,10 @@ function main() {
   }
 
   async function stopWordRecording({ inFocusDrawer = false } = {}) {
+    const external = !inFocusDrawer ? modalState.externalTarget : null;
     const sIdx = inFocusDrawer ? focusState.sentenceIdx : modalState.sentenceIdx;
     const wIdx = inFocusDrawer ? focusState.selectedWordIdx : modalState.wordIdx;
-    const word = sentences[sIdx]?.words[wIdx];
+    const word = external ? external.wordObj : sentences[sIdx]?.words[wIdx];
 
     if (appState !== APP_STATE.RECORDING_WORD || !word) {
       await abortOngoingWork();
@@ -2842,7 +2362,7 @@ function main() {
         return;
       }
 
-      const key = wordKey(sIdx, wIdx);
+      const key = external ? external.audioKey : wordKey(sIdx, wIdx);
       safeRevokeAudioUrl(wordAudioUrls.get(key));
       wordAudioUrls.set(key, captured.audioUrl);
       syncControls();
@@ -2869,18 +2389,28 @@ function main() {
 
       const evalResult = evaluateSingleWord(word.clean, workerResult.text, ipaDict);
       recordWordAttempt(word, evalResult);
-      updateWordElement(sIdx, wIdx);
-      recalculateScores();
-      scheduleSaveSession();
 
-      if (inFocusDrawer && focusState.open && focusState.mode === "sentence") {
-        openFocusWordDrawer(wIdx);
-      } else if (modalState.open) {
-        updateModalFeedback(word);
-        if (drillState.active && evalResult.score >= 85) {
-          drillState.masteredKeys.add(key);
+      if (external) {
+        if (modalState.open) {
+          updateModalFeedback(word);
         }
-        syncDrillUI();
+        if (typeof external.onWordUpdated === "function") {
+          external.onWordUpdated(word);
+        }
+      } else {
+        updateWordElement(sIdx, wIdx);
+        recalculateScores();
+        scheduleSaveSession();
+
+        if (inFocusDrawer && focusState.open && focusState.mode === "sentence") {
+          openFocusWordDrawer(wIdx);
+        } else if (modalState.open) {
+          updateModalFeedback(word);
+          if (drillState.active && evalResult.score >= 85) {
+            drillState.masteredKeys.add(key);
+          }
+          syncDrillUI();
+        }
       }
     } catch (err) {
       if (jobToken !== activeJobToken) return;
@@ -3160,6 +2690,7 @@ function main() {
     if (settings.aiNoiseFilter) {
       audioManager.warmupNoiseFilter();
     }
+    notifySettingsListeners();
   }
 
   els.statusBannerClose.addEventListener("click", hideBanner);
@@ -3192,6 +2723,7 @@ function main() {
     settings.theme = els.settingTheme.value;
     saveSettings();
     applyGlobalTheme();
+    notifySettingsListeners();
   });
 
   els.settingNoiseFilter.addEventListener("change", () => {
@@ -3201,6 +2733,7 @@ function main() {
     if (settings.aiNoiseFilter) {
       audioManager.warmupNoiseFilter();
     }
+    notifySettingsListeners();
   });
 
   els.settingModelEngine.addEventListener("change", async () => {
@@ -3208,6 +2741,7 @@ function main() {
     if (nextKey === settings.modelKey) return;
     settings.modelKey = nextKey;
     saveSettings();
+    mediaArbitrator.stopAll();
     await abortOngoingWork();
     whisper.switchModel(nextKey);
   });
@@ -3216,6 +2750,7 @@ function main() {
     settings.voiceName = els.settingTtsVoice.value;
     speech.setPreferredVoiceName(settings.voiceName);
     saveSettings();
+    notifySettingsListeners();
   });
 
   els.settingTtsSpeed.addEventListener("input", () => {
@@ -3224,6 +2759,7 @@ function main() {
       settings.ttsRate = val;
       els.settingTtsSpeedVal.textContent = `${val.toFixed(2)}x`;
       saveSettings();
+      notifySettingsListeners();
     }
   });
 
@@ -3232,6 +2768,14 @@ function main() {
     saveSettings();
     syncSettingsUI();
   });
+
+  const handleProxyInput = () => {
+    settings.captionProxyUrl = els.settingCaptionProxy.value.trim();
+    saveSettings();
+    notifySettingsListeners();
+  };
+  els.settingCaptionProxy.addEventListener("input", handleProxyInput);
+  els.settingCaptionProxy.addEventListener("change", handleProxyInput);
 
   els.inlineIpaQuickToggle.addEventListener("click", () => {
     settings.showInlineIpa = !settings.showInlineIpa;
@@ -3287,6 +2831,15 @@ function main() {
 
   els.resetSessionBtn.addEventListener("click", async () => {
     hideBanner();
+    mediaArbitrator.stopAll();
+    if (activeTab === "dictation") {
+      dictationController.resetCurrentMode();
+      return;
+    }
+    if (activeTab === "pronounce" && pronounceSubMode === "youtube") {
+      ytShadowController.resetSession();
+      return;
+    }
     stopAllAudio();
     await abortOngoingWork();
     if (focusState.open) closeFocusStudio({ restoreFocus: false });
@@ -3576,14 +3129,18 @@ function main() {
 
   els.modalListenNormalBtn.addEventListener("click", (event) => {
     stopAllAudio();
-    const word = sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
+    const word =
+      modalState.externalTarget?.wordObj ||
+      sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
     if (word) speech.speak(word.clean, settings.ttsRate);
     if (event.detail > 0) els.modalListenNormalBtn.blur();
   });
 
   els.modalListenSlowBtn.addEventListener("click", (event) => {
     stopAllAudio();
-    const word = sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
+    const word =
+      modalState.externalTarget?.wordObj ||
+      sentences[modalState.sentenceIdx]?.words[modalState.wordIdx];
     if (word) speech.speak(word.clean, 0.7);
     if (event.detail > 0) els.modalListenSlowBtn.blur();
   });
@@ -3597,7 +3154,10 @@ function main() {
   });
 
   els.modalPlayBtn.addEventListener("click", (event) => {
-    const url = wordAudioUrls.get(wordKey(modalState.sentenceIdx, modalState.wordIdx));
+    const key = modalState.externalTarget
+      ? modalState.externalTarget.audioKey
+      : wordKey(modalState.sentenceIdx, modalState.wordIdx);
+    const url = wordAudioUrls.get(key);
     playUrl(url);
     if (event.detail > 0) els.modalPlayBtn.blur();
   });
@@ -3620,15 +3180,19 @@ function main() {
         target.tagName === "SELECT" ||
         target.isContentEditable);
 
-    if (shareOpen && event.key === "Escape") {
-      event.preventDefault();
-      closeShareModal();
+    if (shareOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeShareModal();
+      }
       return;
     }
 
-    if (settingsOpen && event.key === "Escape") {
-      event.preventDefault();
-      closeSettingsDrawer();
+    if (settingsOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSettingsDrawer();
+      }
       return;
     }
 
@@ -3697,32 +3261,138 @@ function main() {
       return;
     }
 
-    if (!modalState.open) return;
+    if (modalState.open) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        await closeWordModal();
+        return;
+      }
 
-    if (event.key === "Escape") {
-      event.preventDefault();
-      await closeWordModal();
+      if ((event.code === "Space" || event.key === " ") && !isTextField && !drillState.completed) {
+        event.preventDefault();
+        if (
+          target &&
+          target.tagName === "BUTTON" &&
+          target !== els.modalRecordBtn &&
+          (target === els.modalCloseBtn || target === els.modalCloseX)
+        ) {
+          target.click();
+          return;
+        }
+        if (appState === APP_STATE.RECORDING_WORD) {
+          await stopWordRecording({ inFocusDrawer: false });
+        } else if (appState === APP_STATE.IDLE) {
+          await startWordRecording({ inFocusDrawer: false });
+        }
+      }
       return;
     }
 
-    if ((event.code === "Space" || event.key === " ") && !isTextField && !drillState.completed) {
-      event.preventDefault();
-      if (
-        target &&
-        target.tagName === "BUTTON" &&
-        target !== els.modalRecordBtn &&
-        (target === els.modalCloseBtn || target === els.modalCloseX)
-      ) {
-        target.click();
-        return;
-      }
-      if (appState === APP_STATE.RECORDING_WORD) {
-        await stopWordRecording({ inFocusDrawer: false });
-      } else if (appState === APP_STATE.IDLE) {
-        await startWordRecording({ inFocusDrawer: false });
-      }
+    if (activeTab === "dictation") {
+      dictationController.handleKeydown(event);
+      return;
+    }
+
+    if (activeTab === "pronounce" && pronounceSubMode === "youtube") {
+      ytShadowController.handleKeydown(event);
     }
   });
+
+  const appContext = {
+    speech,
+    whisper,
+    audioManager,
+    ipaDict,
+    settings,
+    mediaArbitrator,
+    playUrl,
+    getModelReady: () => modelReady,
+    getAppState: () => appState,
+    onModelStateChange: (cb) => {
+      modelStateListeners.add(cb);
+      return () => modelStateListeners.delete(cb);
+    },
+    onSettingsChange: (cb) => {
+      settingsListeners.add(cb);
+      return () => settingsListeners.delete(cb);
+    },
+    onIpaReady: (cb) => {
+      if (ipaDict.loaded) {
+        cb();
+        return () => {};
+      }
+      ipaReadyListeners.add(cb);
+      return () => ipaReadyListeners.delete(cb);
+    },
+    showBanner,
+    hideBanner,
+    launchConfetti: () => confetti.launch(),
+    openExternalWordModal,
+    revokeExternalWordAudioByPrefix,
+    getActiveTab: () => activeTab,
+    getPronounceSubMode: () => pronounceSubMode,
+    isAnyOverlayOpen: () => modalState.open || focusState.open || settingsOpen || shareOpen
+  };
+
+  const dictationController = createDictationController(appContext);
+  const ytShadowController = createYouTubeShadowingController(appContext);
+
+  function applyNavigationVisibility() {
+    const isPronounce = activeTab === "pronounce";
+    const isDictation = activeTab === "dictation";
+    const isTextMode = pronounceSubMode === "text";
+    const isYtShadowMode = pronounceSubMode === "youtube";
+
+    els.tabBtnPronounce.classList.toggle("is-active", isPronounce);
+    els.tabBtnPronounce.setAttribute("aria-selected", String(isPronounce));
+    els.tabBtnDictation.classList.toggle("is-active", isDictation);
+    els.tabBtnDictation.setAttribute("aria-selected", String(isDictation));
+
+    els.tabPronounce.hidden = !isPronounce;
+    els.tabDictation.hidden = !isDictation;
+
+    els.pronounceSubmodeText.classList.toggle("is-active", isTextMode);
+    els.pronounceSubmodeText.setAttribute("aria-selected", String(isTextMode));
+    els.pronounceSubmodeYoutube.classList.toggle("is-active", isYtShadowMode);
+    els.pronounceSubmodeYoutube.setAttribute("aria-selected", String(isYtShadowMode));
+
+    els.pronounceTextStudio.hidden = !isTextMode;
+    els.pronounceYoutubeStudio.hidden = !isYtShadowMode;
+
+    els.mobileDock.hidden = !(isPronounce && isTextMode);
+
+    dictationController.setVisible(isDictation);
+    ytShadowController.setVisible(isPronounce && isYtShadowMode);
+  }
+
+  async function switchTab(nextTab) {
+    const target = nextTab === "dictation" ? "dictation" : "pronounce";
+    if (target === activeTab) return;
+    mediaArbitrator.stopAll();
+    hideWordPopover();
+    if (modalState.open) await closeWordModal();
+    if (focusState.open) await cancelAndCloseFocusStudio();
+    activeTab = target;
+    safeStorageSet(ACTIVE_TAB_KEY, activeTab);
+    applyNavigationVisibility();
+  }
+
+  async function switchPronounceSubMode(nextSubMode) {
+    const target = nextSubMode === "youtube" ? "youtube" : "text";
+    if (target === pronounceSubMode && activeTab === "pronounce") return;
+    mediaArbitrator.stopAll();
+    hideWordPopover();
+    if (modalState.open) await closeWordModal();
+    if (focusState.open) await cancelAndCloseFocusStudio();
+    pronounceSubMode = target;
+    safeStorageSet(PRONOUNCE_SUBMODE_KEY, pronounceSubMode);
+    applyNavigationVisibility();
+  }
+
+  els.tabBtnPronounce.addEventListener("click", () => switchTab("pronounce"));
+  els.tabBtnDictation.addEventListener("click", () => switchTab("dictation"));
+  els.pronounceSubmodeText.addEventListener("click", () => switchPronounceSubMode("text"));
+  els.pronounceSubmodeYoutube.addEventListener("click", () => switchPronounceSubMode("youtube"));
 
   function restoreInitialSession() {
     let restored = null;
@@ -3763,12 +3433,14 @@ function main() {
   populateVoiceOptions();
   syncSettingsUI();
   restoreInitialSession();
+  applyNavigationVisibility();
 
   requestAnimationFrame(() => {
     ipaDict.load("./dict/_misc.json").then((loaded) => {
       updateIpaBadge(loaded);
       if (loaded) {
         refreshAllWordIpas();
+        notifyIpaReadyListeners();
       }
     });
   });

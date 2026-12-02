@@ -1,4 +1,4 @@
-const APP_CACHE = "speakclear-app-v6";
+const APP_CACHE = "speakclear-app-v7";
 const DICT_CACHE = "speakclear-dict-misc-v1";
 const CDN_CACHE = "speakclear-cdn-v2";
 
@@ -7,6 +7,11 @@ const LOCAL_PRECACHE = [
   "./index.html",
   "./styles.css",
   "./app.js",
+  "./studio-core.js",
+  "./youtube-controller.js",
+  "./dictation-engine.js",
+  "./dictation-ui.js",
+  "./youtube-shadowing.js",
   "./audio-processor.js",
   "./whisper-worker.js",
   "./scoring-engine.js"

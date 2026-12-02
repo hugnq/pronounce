@@ -46,6 +46,15 @@
         </div>
       </div>
 
+      <nav class="primary-tab-nav" role="tablist" aria-label="Studio Mode">
+        <button id="tab-btn-pronounce" class="primary-tab-btn is-active" type="button" role="tab" aria-controls="tab-pronounce" aria-selected="true" data-tab="pronounce">
+          Pronounce
+        </button>
+        <button id="tab-btn-dictation" class="primary-tab-btn" type="button" role="tab" aria-controls="tab-dictation" aria-selected="false" data-tab="dictation">
+          Dictation
+        </button>
+      </nav>
+
       <div class="header-status-group">
         <div id="model-status-panel" class="status-pill status-loading" role="status" aria-live="polite" title="Speech recognition engine status">
           <div class="status-pill-top">
@@ -101,7 +110,20 @@
       <button id="status-banner-close" class="banner-close" type="button" aria-label="Dismiss message">&times;</button>
     </div>
 
-    <div class="studio-bento-grid">
+    <div id="tab-pronounce" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-pronounce">
+      <div class="pronounce-submode-bar-wrap">
+        <div class="submode-bar" role="tablist" aria-label="Pronunciation Practice Mode">
+          <button id="pronounce-submode-text" class="submode-btn is-active" type="button" role="tab" aria-selected="true" data-pronounce-mode="text">
+            Text Practice
+          </button>
+          <button id="pronounce-submode-youtube" class="submode-btn" type="button" role="tab" aria-selected="false" data-pronounce-mode="youtube">
+            YouTube Shadowing
+          </button>
+        </div>
+      </div>
+
+      <div id="pronounce-text-studio">
+        <div class="studio-bento-grid">
       <section class="panel passage-panel" aria-labelledby="passage-heading">
         <div class="panel-header">
           <div class="panel-title-group">
@@ -240,6 +262,12 @@
       </div>
       <div id="sentences-container" class="sentences-list"></div>
     </section>
+      </div>
+
+      <div id="pronounce-youtube-studio" hidden></div>
+    </div>
+
+    <div id="tab-dictation" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-dictation" hidden></div>
   </main>
 
   <div id="mobile-dock" class="mobile-dock" aria-label="Quick recording bar">
@@ -600,6 +628,14 @@
             <input id="setting-inline-ipa" type="checkbox">
             <span class="switch-slider"></span>
           </label>
+        </div>
+
+        <div class="setting-row setting-row-stack">
+          <div class="setting-label-stack">
+            <label for="setting-caption-proxy" class="setting-label">YouTube Caption Proxy URL (Optional)</label>
+            <span class="setting-help">Optional CORS proxy for 1-click YouTube subtitle fetching. Without it, paste transcripts or upload .srt/.vtt directly.</span>
+          </div>
+          <input id="setting-caption-proxy" type="url" class="setting-control setting-url-input" placeholder="https://your-worker.workers.dev/captions">
         </div>
       </div>
     </aside>

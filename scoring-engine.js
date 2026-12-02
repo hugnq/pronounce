@@ -978,7 +978,7 @@ function weightedPhonemeDistance(a, b) {
   return prev[n];
 }
 
-function levenshteinChars(a, b) {
+export function levenshteinChars(a, b) {
   const m = a.length;
   const n = b.length;
   if (m === 0) return n;
