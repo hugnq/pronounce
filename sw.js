@@ -1,4 +1,4 @@
-const APP_CACHE = "speakclear-app-v8";
+const APP_CACHE = "speakclear-app-v9";
 const DICT_CACHE = "speakclear-dict-misc-v1";
 const CDN_CACHE = "speakclear-cdn-v2";
 const DICT_URL = "./dict/_misc.json";
@@ -32,7 +32,7 @@ self.addEventListener("install", (event) => {
       try {
         const dictCache = await caches.open(DICT_CACHE);
         const existingDict = await dictCache.match(DICT_URL);
-        if (!existingDict) {
+        if (!existingDict || !existingDict.ok) {
           await dictCache.add(new Request(DICT_URL, { cache: "reload" }));
         }
       } catch {
@@ -109,32 +109,14 @@ function isHtmlRequest(request, url) {
   );
 }
 
-function withIsolationHeaders(response, { includeCoop = true } = {}) {
-  if (
-    !response ||
-    response.status === 0 ||
-    response.type === "opaque" ||
-    response.type === "opaqueredirect"
-  ) {
-    return response;
-  }
-  const headers = new Headers(response.headers);
-  if (includeCoop) {
-    headers.set("Cross-Origin-Opener-Policy", "same-origin");
-  }
-  headers.set("Cross-Origin-Embedder-Policy", "credentialless");
-  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  });
+function withIsolationHeaders(response) {
+  return response;
 }
 
 async function cacheFirst(request, cacheName) {
   const cache = await caches.open(cacheName);
   const cached = (await cache.match(request)) || (await caches.match(request));
-  if (cached) {
+  if (cached && (cached.ok || cached.type === "opaque")) {
     return cached;
   }
   const response = await fetch(request);
@@ -151,15 +133,15 @@ async function networkFirstHtml(request) {
     if (response && response.ok) {
       await cache.put(request, response.clone());
     }
-    return withIsolationHeaders(response, { includeCoop: true });
+    return withIsolationHeaders(response);
   } catch (err) {
     const cached = await cache.match(request);
     if (cached) {
-      return withIsolationHeaders(cached, { includeCoop: true });
+      return withIsolationHeaders(cached);
     }
     const fallbackIndex = await cache.match("./index.html");
     if (fallbackIndex) {
-      return withIsolationHeaders(fallbackIndex, { includeCoop: true });
+      return withIsolationHeaders(fallbackIndex);
     }
     throw err;
   }
@@ -171,17 +153,17 @@ async function networkFirstAsset(request, cacheName) {
     const response = await fetch(request, { cache: "no-cache" });
     if (response && response.ok) {
       await cache.put(request, response.clone());
-      return withIsolationHeaders(response, { includeCoop: false });
+      return withIsolationHeaders(response);
     }
     const cached = await cache.match(request);
     if (cached) {
-      return withIsolationHeaders(cached, { includeCoop: false });
+      return withIsolationHeaders(cached);
     }
-    return withIsolationHeaders(response, { includeCoop: false });
+    return withIsolationHeaders(response);
   } catch (err) {
     const cached = await cache.match(request);
     if (cached) {
-      return withIsolationHeaders(cached, { includeCoop: false });
+      return withIsolationHeaders(cached);
     }
     throw err;
   }

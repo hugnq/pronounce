@@ -841,7 +841,12 @@ export class YouTubeSegmentPlayer {
         cc_load_policy: 0,
         playsinline: 1
       };
-      if (typeof window !== "undefined" && window.location.origin && window.location.origin.startsWith("http")) {
+      if (
+        typeof window !== "undefined" &&
+        (window.location.protocol === "http:" || window.location.protocol === "https:") &&
+        typeof window.location.origin === "string" &&
+        /^https?:\/\/[^/]+/i.test(window.location.origin)
+      ) {
         playerVars.origin = window.location.origin;
       }
 
@@ -856,36 +861,54 @@ export class YouTubeSegmentPlayer {
           }
         }, 12000);
 
-        this._player = new YT.Player(slot, {
-          width: "100%",
-          height: "100%",
-          videoId: cleanId,
-          playerVars,
-          events: {
-            onReady: () => {
-              if (!settled) {
-                settled = true;
-                clearTimeout(initTimeout);
-                this._ready = true;
-                resolve(this._player);
-              }
-            },
-            onStateChange: (event) => this._handleStateChange(event),
-            onError: (event) => {
-              const code = Number(event?.data);
-              const message = YT_ERROR_MESSAGES[code] || `YouTube player error (code ${code || "unknown"}).`;
-              this.pause();
-              if (!settled) {
-                settled = true;
-                clearTimeout(initTimeout);
-                reject(new YouTubeLoadError("PLAYER_ERROR", message));
-              }
-              if (typeof this.onError === "function") {
-                this.onError({ code, message });
+        const applyIframeAllow = () => {
+          const iframe = this._player?.getIframe?.();
+          if (iframe) {
+            iframe.setAttribute("allow", "autoplay; encrypted-media; picture-in-picture");
+          }
+        };
+
+        try {
+          this._player = new YT.Player(slot, {
+            host: "https://www.youtube-nocookie.com",
+            width: "100%",
+            height: "100%",
+            videoId: cleanId,
+            playerVars,
+            events: {
+              onReady: () => {
+                applyIframeAllow();
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(initTimeout);
+                  this._ready = true;
+                  resolve(this._player);
+                }
+              },
+              onStateChange: (event) => this._handleStateChange(event),
+              onError: (event) => {
+                const code = Number(event?.data);
+                const message = YT_ERROR_MESSAGES[code] || `YouTube player error (code ${code || "unknown"}).`;
+                this.pause();
+                if (!settled) {
+                  settled = true;
+                  clearTimeout(initTimeout);
+                  reject(new YouTubeLoadError("PLAYER_ERROR", message));
+                }
+                if (typeof this.onError === "function") {
+                  this.onError({ code, message });
+                }
               }
             }
+          });
+          applyIframeAllow();
+        } catch (err) {
+          clearTimeout(initTimeout);
+          if (!settled) {
+            settled = true;
+            reject(err);
           }
-        });
+        }
       });
 
       return this._player;

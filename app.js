@@ -36,7 +36,6 @@ import { createYouTubeShadowingController } from "./youtube-shadowing.js";
 const STORAGE_KEY = "speakclear_session_v2";
 const LEGACY_STORAGE_KEY = "speakclear_session_v1";
 const TELEPROMPTER_PREFS_KEY = "speakclear_teleprompter_prefs_v1";
-const COOP_RELOAD_GUARD_KEY = "speakclear_coop_reload_v1";
 const ACTIVE_TAB_KEY = "speakclear_active_tab_v1";
 const PRONOUNCE_SUBMODE_KEY = "speakclear_pronounce_submode_v1";
 
@@ -128,7 +127,7 @@ function clampTpFontSize(size) {
   return Math.max(TP_FONT_MIN, Math.min(TP_FONT_MAX, Math.round(num)));
 }
 
-function registerServiceWorkerWithCoopGuard() {
+function registerServiceWorker() {
   if (
     !("serviceWorker" in navigator) ||
     (window.location.protocol !== "http:" && window.location.protocol !== "https:")
@@ -136,42 +135,7 @@ function registerServiceWorkerWithCoopGuard() {
     return;
   }
 
-  const triggerOneTimeReload = () => {
-    if (window.crossOriginIsolated || !window.isSecureContext) {
-      return;
-    }
-    try {
-      if (window.sessionStorage.getItem(COOP_RELOAD_GUARD_KEY) === "1") {
-        return;
-      }
-      window.sessionStorage.setItem(COOP_RELOAD_GUARD_KEY, "1");
-      window.location.reload();
-    } catch {
-      return;
-    }
-  };
-
-  navigator.serviceWorker
-    .register("./sw.js")
-    .then((registration) => {
-      if (!window.crossOriginIsolated && window.isSecureContext) {
-        if (navigator.serviceWorker.controller) {
-          triggerOneTimeReload();
-        } else {
-          navigator.serviceWorker.addEventListener("controllerchange", triggerOneTimeReload, {
-            once: true
-          });
-          if (registration.active && !navigator.serviceWorker.controller) {
-            navigator.serviceWorker.ready.then(() => {
-              if (navigator.serviceWorker.controller) {
-                triggerOneTimeReload();
-              }
-            });
-          }
-        }
-      }
-    })
-    .catch(() => {});
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
 function main() {
@@ -358,7 +322,7 @@ function main() {
     els.protocolWarning.hidden = false;
   }
 
-  registerServiceWorkerWithCoopGuard();
+  registerServiceWorker();
 
   const audioManager = new AudioCaptureManager();
   const ipaDict = new IpaDictionary();
